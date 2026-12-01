@@ -125,6 +125,60 @@ class LayoutPlannerTest {
         assertEquals(FitMode.FIT_PAGE, input.fitMode)
     }
 
+    private fun documentLayout(
+        side: SideInfo,
+        mode: OutputMode,
+        paper: PaperSize,
+        type: CardType = CardType.FULL_PAGE_DOCUMENT,
+        orientation: PageOrientation = PageOrientation.PORTRAIT,
+    ) = LayoutCalculator.calculate(
+        LayoutPlanner.plan(type, mode, paper, listOf(side), SizeOverride.AUTOMATIC, pageOrientation = orientation),
+    )
+
+    /** A document page must fill the sheet's width or height, uncropped, whatever its shape. */
+    @Test
+    fun documentPagesOfEveryShapeFillTheSheet() {
+        val margins = 2 * Defaults.UPLOAD_MARGIN_MM
+        for (paper in PaperSize.entries) {
+            for (orientation in PageOrientation.entries) {
+                for (longer in 1000..2000 step 25) {
+                    for (side in listOf(SideInfo(1000, longer), SideInfo(longer, 1000))) {
+                        val page = documentLayout(side, OutputMode.PRINT, paper, orientation = orientation)
+                        val placed = page.cards.single()
+                        val fillsWidth = placed.widthMm >= page.pageWidthMm - margins - 0.001
+                        val fillsHeight = placed.heightMm >= page.pageHeightMm - margins - 0.001
+                        assertTrue("$side on $paper $orientation: $placed", fillsWidth || fillsHeight)
+                        assertEquals(side.aspectRatio, placed.widthMm / placed.heightMm, 0.001)
+
+                        val upload = documentLayout(side, OutputMode.UPLOAD, paper, orientation = orientation)
+                        assertEquals(page.pageWidthMm, upload.pageWidthMm, 0.001)
+                        assertEquals(page.pageWidthMm - margins, upload.cards.single().widthMm, 0.001)
+                    }
+                }
+            }
+        }
+    }
+
+    /** The reported PDF: page 1 (1.485) filled A4, but later pages (1.50-1.75) printed at card size. */
+    @Test
+    fun similarPagesPrintAtSimilarSizes() {
+        val first = documentLayout(SideInfo(1000, 1485), OutputMode.PRINT, PaperSize.A4).cards.single()
+        val next = documentLayout(SideInfo(1000, 1510), OutputMode.PRINT, PaperSize.A4).cards.single()
+        assertEquals(285.0, first.heightMm, 0.001)
+        assertEquals(285.0, next.heightMm, 0.001)
+        assertEquals(first.widthMm, next.widthMm, 5.0)
+    }
+
+    /** Sets use this layout for receipts too big for A4, which must shrink only as much as needed. */
+    @Test
+    fun cardShapedReceiptFillsThePage() {
+        val receipt = SideInfo(1000, 1600)
+        val print = documentLayout(receipt, OutputMode.PRINT, PaperSize.A4, CardType.RECEIPT)
+        assertEquals(285.0, print.cards.single().heightMm, 0.001)
+        val upload = documentLayout(receipt, OutputMode.UPLOAD, PaperSize.A4, CardType.RECEIPT)
+        assertEquals(198.0, upload.cards.single().widthMm, 0.001)
+    }
+
     @Test
     fun smallDocument_appliesContentScale_othersDoNot() {
         val free = LayoutPlanner.plan(

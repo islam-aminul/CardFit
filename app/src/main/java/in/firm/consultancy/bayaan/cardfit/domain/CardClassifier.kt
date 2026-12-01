@@ -1,6 +1,7 @@
 package `in`.firm.consultancy.bayaan.cardfit.domain
 
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
+import `in`.firm.consultancy.bayaan.cardfit.domain.model.FitMode
 import kotlin.math.max
 import kotlin.math.min
 
@@ -87,16 +88,21 @@ object CardClassifier {
     /**
      * Resolve the effective sizing for a session from the card type, the front side's pixel
      * dimensions (the session default), and the user's override.
+     *
+     * Only card types can be sized as cards. Shape can't tell a card from a page: passport pages and
+     * Legal paper (1.647) fall inside the CR-80 band, so judging documents by shape shrank them to
+     * card size and cropped their edges. Documents and receipts have no card-size override either.
      */
     fun resolveSizingMode(
         cardType: CardType,
         frontWidthPx: Int?,
         frontHeightPx: Int?,
         override: SizeOverride,
-    ): SizingMode = when (override) {
-        SizeOverride.CUSTOM -> SizingMode.CUSTOM
-        SizeOverride.FORCE_CR80 -> SizingMode.CR80
-        SizeOverride.AUTOMATIC -> {
+    ): SizingMode = when {
+        cardType.fitMode != FitMode.ACTUAL_SIZE -> SizingMode.NON_STANDARD
+        override == SizeOverride.CUSTOM -> SizingMode.CUSTOM
+        override == SizeOverride.FORCE_CR80 -> SizingMode.CR80
+        else -> {
             if (cardType == CardType.CUSTOM) {
                 SizingMode.CUSTOM
             } else if (frontWidthPx != null && frontHeightPx != null &&

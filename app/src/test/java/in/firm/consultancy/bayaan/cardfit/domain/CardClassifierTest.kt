@@ -127,6 +127,24 @@ class CardClassifierTest {
         )
     }
 
+    /** Regression: passport pages shaped roughly like a card printed at card size on A4. */
+    @Test
+    fun resolve_documentsAndReceiptsAreNeverCards_whateverTheirShape() {
+        for (type in listOf(CardType.FULL_PAGE_DOCUMENT, CardType.RECEIPT)) {
+            for (override in SizeOverride.entries) {
+                for (longer in 1000..2000 step 25) {
+                    for ((w, h) in listOf(1000 to longer, longer to 1000)) {
+                        assertEquals(
+                            "$type $override ${w}x$h",
+                            SizingMode.NON_STANDARD,
+                            CardClassifier.resolveSizingMode(type, w, h, override),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun resolve_automatic_noFront_isNonStandard() {
         assertEquals(
