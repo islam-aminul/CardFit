@@ -8,9 +8,11 @@ import `in`.firm.consultancy.bayaan.cardfit.data.export.ExportedFile
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.PhotoRenderers
 import `in`.firm.consultancy.bayaan.cardfit.data.render.AndroidJpegRenderer
+import `in`.firm.consultancy.bayaan.cardfit.data.render.DocumentJpegRenderer
 import `in`.firm.consultancy.bayaan.cardfit.domain.Defaults
 import `in`.firm.consultancy.bayaan.cardfit.domain.FileTimestamp
 import `in`.firm.consultancy.bayaan.cardfit.domain.FilenameBuilder
+import `in`.firm.consultancy.bayaan.cardfit.domain.model.DocumentPage
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputFormat
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputMode
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.PaperSize
@@ -39,6 +41,7 @@ class TaskExporter(
     private val clock: () -> FileTimestamp,
 ) {
     private val jpegRenderer = AndroidJpegRenderer(context)
+    private val documentJpegRenderer = DocumentJpegRenderer(context)
     private val combinedRenderer = CombinedPdfRenderer(context)
 
     suspend fun saveIndividual(task: Task): List<ExportedFile> = withContext(Dispatchers.Default) {
@@ -98,11 +101,20 @@ class TaskExporter(
                     dpi = Defaults.UPLOAD_DPI,
                     grayscale = false,
                     cropMarks = false,
+                    roundCorners = entry.trimCorners,
                     maxFileSizeKb = maxKb,
                     searchableText = false,
                     sizeOverride = entry.sizeOverride,
                 )
-                jpegRenderer.render(session, config)
+                val front = session.front
+                val receiptWidthMm = entry.trueSizeReceiptWidthMm(config.paper)
+                if (front != null && receiptWidthMm != null) {
+                    // The same renderer as a single receipt export, so both come out alike.
+                    val pages = listOf(DocumentPage(front, receiptWidthMm))
+                    documentJpegRenderer.render(session.copy(documentPages = pages), config)
+                } else {
+                    jpegRenderer.render(session, config)
+                }
             }
             EntryKind.PHOTO -> {
                 val uri = store.imageUri(task.id, requireNotNull(entry.frontImage))

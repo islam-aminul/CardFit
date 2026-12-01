@@ -2,14 +2,10 @@ package `in`.firm.consultancy.bayaan.cardfit.data.render
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import androidx.core.graphics.createBitmap
-import androidx.core.net.toUri
 import `in`.firm.consultancy.bayaan.cardfit.data.JpegRenderer
 import `in`.firm.consultancy.bayaan.cardfit.data.PdfRenderer
 import `in`.firm.consultancy.bayaan.cardfit.data.RenderedOutput
@@ -17,6 +13,9 @@ import `in`.firm.consultancy.bayaan.cardfit.data.photo.AndroidPhotoProcessor
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.NoBackgroundSegmenter
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.PhotoProcessor
 import `in`.firm.consultancy.bayaan.cardfit.domain.Defaults
+import `in`.firm.consultancy.bayaan.cardfit.domain.JpegPdfWriter
+import `in`.firm.consultancy.bayaan.cardfit.domain.PAGE_SOURCE_MAX_DIM
+import `in`.firm.consultancy.bayaan.cardfit.domain.PdfPageSpec
 import `in`.firm.consultancy.bayaan.cardfit.domain.Units
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.DocumentPage
@@ -25,13 +24,12 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.model.RenderConfig
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScannedSide
 import `in`.firm.consultancy.bayaan.cardfit.domain.receiptRealSizeMm
+import `in`.firm.consultancy.bayaan.cardfit.domain.sourceMaxDimPx
 import `in`.firm.consultancy.bayaan.cardfit.domain.targetCombinedSize
 import `in`.firm.consultancy.bayaan.cardfit.domain.targetJpegSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.math.roundToInt
 
 /**
  * Renders a standalone multi-page document ([ScanSession.documentPages]) — one output page per
@@ -59,28 +57,30 @@ class DocumentPdfRenderer(
             try {
                 val dpi: Int
                 val quality: Int
-                var warning: String? = null
 
                 val capBytes = if (config.mode == OutputMode.UPLOAD) config.maxFileSizeKb?.let { it * 1024 } else null
                 if (capBytes != null) {
-                    val overhead = (capBytes * 0.05).toInt().coerceIn(2048, 16384)
                     val target = targetCombinedSize(
                         maxBytes = capBytes,
                         startDpi = Defaults.UPLOAD_DPI,
-                        overheadBytes = overhead,
+                        overheadBytes = JpegPdfWriter.maxOverheadBytes(prepared.map { JpegPdfWriter.UNKNOWN_PAGE }),
                         compressTotal = { d, q -> totalBytes(prepared, config, d, q) },
                     )
                     dpi = target.dpi
                     quality = target.quality
-                    if (target.belowFloor) {
-                        warning = "Couldn't reach the ${config.maxFileSizeKb} KB cap for the document; saved " +
-                            "the smallest legible version (~${target.dpi} dpi)."
-                    }
                 } else {
                     dpi = if (config.mode == OutputMode.PRINT) Defaults.PRINT_DPI else Defaults.UPLOAD_DPI
                     quality = PRINT_JPEG_QUALITY
                 }
-                RenderedOutput(buildPdf(prepared, config, dpi, quality), warning)
+                val bytes = buildPdf(prepared, config, dpi, quality)
+                // Judged on the finished file, so going over the cap can never be silent.
+                val warning = if (capBytes != null && bytes.size > capBytes) {
+                    "Couldn't reach the ${config.maxFileSizeKb} KB cap for the document; saved " +
+                        "the smallest legible version (~$dpi dpi)."
+                } else {
+                    null
+                }
+                RenderedOutput(bytes, warning)
             } finally {
                 prepared.forEach { it.file.delete() }
             }
@@ -100,31 +100,20 @@ class DocumentPdfRenderer(
     }
 
     private fun buildPdf(prepared: List<PreparedPage>, config: RenderConfig, dpi: Int, quality: Int): ByteArray {
-        val document = PdfDocument()
-        var pageNumber = 1
+        val writer = JpegPdfWriter()
         for (page in prepared) {
             val composed = composePreparedPage(page, config, dpi) ?: continue
-            val jpeg = jpegBytes(composed.bitmap, quality)
-            composed.bitmap.recycle()
-            val baked = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
-            try {
-                val wPt = Units.mmToPoints(composed.widthMm).roundToInt().coerceAtLeast(1)
-                val hPt = Units.mmToPoints(composed.heightMm).roundToInt().coerceAtLeast(1)
-                val info = PdfDocument.PageInfo.Builder(wPt, hPt, pageNumber++).create()
-                val pdfPage = document.startPage(info)
-                pdfPage.canvas.drawColor(Color.WHITE)
-                if (baked != null) {
-                    pdfPage.canvas.drawBitmap(baked, null, RectF(0f, 0f, wPt.toFloat(), hPt.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
-                }
-                document.finishPage(pdfPage)
+            val jpeg = try {
+                jpegBytes(composed.bitmap, quality)
             } finally {
-                baked?.recycle()
+                composed.bitmap.recycle()
             }
+            writer.addPage(
+                PdfPageSpec(Units.mmToPoints(composed.widthMm), Units.mmToPoints(composed.heightMm)),
+                jpeg,
+            )
         }
-        val out = ByteArrayOutputStream()
-        document.writeTo(out)
-        document.close()
-        return out.toByteArray()
+        return writer.finish()
     }
 
     private companion object {
@@ -181,11 +170,12 @@ class DocumentJpegRenderer(
             val target = targetJpegSize(
                 maxBytes = capBytes,
                 startDpi = config.dpi,
+                overheadBytes = jpegDpiOverheadBytes(context, config.dpi),
                 compress = { dpi, quality -> jpegByteCount(pageAt(dpi), quality) },
             )
             val bytes = jpegBytes(pageAt(target.dpi), target.quality)
             val tagged = writeJpegDpi(context, bytes, target.dpi)
-            val warning = if (target.belowFloor) {
+            val warning = if (tagged.size > capBytes) {
                 "Couldn't reach the ${config.maxFileSizeKb} KB cap; saved the smallest legible " +
                     "version (~${target.dpi} dpi)."
             } else {
@@ -221,8 +211,9 @@ internal suspend fun bakePages(
     config: RenderConfig,
 ): List<PreparedPage> = withContext(Dispatchers.Default) {
     val dir = File(context.cacheDir, "doc-export").apply { mkdirs() }
+    val maxDim = sourceMaxDimPx(session.cardType.fitMode, config.paper, config.dpi)
     session.documentPages.mapIndexedNotNull { index, page ->
-        val edited = processor.process(page.side.imageUri, page.edit, SOURCE_MAX_DIM) ?: return@mapIndexedNotNull null
+        val edited = processor.process(page.side.imageUri, page.edit, maxDim) ?: return@mapIndexedNotNull null
         try {
             val file = File(dir, "page-$index-${System.currentTimeMillis()}.jpg")
             file.outputStream().use { it.write(jpegBytes(edited, BAKE_QUALITY)) }
@@ -240,7 +231,8 @@ internal suspend fun bakePages(
  *  - RECEIPT: placed at its true real-world size (chosen width × derived height) centred on the paper.
  */
 internal fun composePreparedPage(page: PreparedPage, config: RenderConfig, dpi: Int): ComposedDocumentPage? {
-    val bmp = decodeSampledBitmap(page.file.toURIString(), page.file) ?: return null
+    // Already baked at the size this export needs, so this limit only guards against surprises.
+    val bmp = decodeSampledBytes(page.file.readBytes(), PAGE_SOURCE_MAX_DIM) ?: return null
     return try {
         if (page.cardType == CardType.RECEIPT) {
             composeReceiptPage(bmp, page.widthMm, config, dpi)
@@ -250,18 +242,6 @@ internal fun composePreparedPage(page: PreparedPage, config: RenderConfig, dpi: 
     } finally {
         bmp.recycle()
     }
-}
-
-private fun File.toURIString(): String = toUri().toString()
-
-/** Decode a temp file to a bitmap, bounding the largest side (matches the export pipeline elsewhere). */
-private fun decodeSampledBitmap(uri: String, file: File): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.absolutePath, bounds)
-    var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > SOURCE_MAX_DIM) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeFile(file.absolutePath, opts)
 }
 
 private fun composeFullPage(edited: Bitmap, config: RenderConfig, dpi: Int): ComposedDocumentPage {
@@ -276,7 +256,7 @@ private fun composeFullPage(edited: Bitmap, config: RenderConfig, dpi: Int): Com
     return ComposedDocumentPage(layout.pageWidthMm, layout.pageHeightMm, bitmap)
 }
 
-private fun composeReceiptPage(edited: Bitmap, widthMm: Double?, config: RenderConfig, dpi: Int): ComposedDocumentPage {
+internal fun composeReceiptPage(edited: Bitmap, widthMm: Double?, config: RenderConfig, dpi: Int): ComposedDocumentPage {
     val paperWmm = config.paper.widthMm
     val paperHmm = config.paper.heightMm
     val chosenWmm = widthMm ?: paperWmm * 0.5 // UI requires a width before Next; fallback keeps rendering safe
@@ -298,5 +278,4 @@ private fun composeReceiptPage(edited: Bitmap, widthMm: Double?, config: RenderC
     return ComposedDocumentPage(paperWmm, paperHmm, bmp)
 }
 
-// SOURCE_MAX_DIM (the shared downsample bound) is reused from RenderSupport.kt (same package).
 private const val BAKE_QUALITY = 95

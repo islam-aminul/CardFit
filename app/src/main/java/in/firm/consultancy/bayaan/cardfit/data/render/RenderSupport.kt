@@ -12,10 +12,16 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
+import `in`.firm.consultancy.bayaan.cardfit.domain.CARD_SOURCE_MAX_DIM
+import `in`.firm.consultancy.bayaan.cardfit.domain.MAX_DECODE_PIXELS
 import `in`.firm.consultancy.bayaan.cardfit.domain.Units
+import `in`.firm.consultancy.bayaan.cardfit.domain.fitWithin
+import `in`.firm.consultancy.bayaan.cardfit.domain.sourceSampleSize
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
 import `in`.firm.consultancy.bayaan.cardfit.domain.LayoutCalculator
 import `in`.firm.consultancy.bayaan.cardfit.domain.LayoutPlanner
@@ -30,23 +36,29 @@ import kotlin.math.roundToInt
 
 /**
  * Shared Android rendering helpers for the PDF/JPEG renderers. Memory-conscious per CLAUDE.md
- * section 12: source images are decoded with `inSampleSize`, the page canvas is RGB_565, size probes
+ * section 12: source images are decoded no larger than needed, the page canvas is RGB_565, size probes
  * use a counting stream (no byte buffers), and callers process one page bitmap at a time and recycle.
  */
 
-internal const val SOURCE_MAX_DIM = 2000
 internal const val PRINT_JPEG_QUALITY = 92
 
 /**
- * Decode a source image, downsampled so its largest side is <= [maxDim] px to bound memory.
+ * Decode a source image, scaled so its largest side is <= [maxDim] px to bound memory.
  *
  * Reads the bytes once and decodes with [BitmapFactory.decodeByteArray]. This is deliberately NOT
  * `openInputStream` + `decodeStream`: that combination can return null over some ContentResolver
  * streams even for valid images (a long-standing `decodeStream` quirk). Decoding from a byte array
  * is reliable for both `file://` and `content://` sources.
  */
-internal fun decodeSampledBitmap(context: Context, uriString: String, maxDim: Int = SOURCE_MAX_DIM): Bitmap? {
-    val bytes = readAllBytes(context, uriString) ?: return null
+internal fun decodeSampledBitmap(context: Context, uriString: String, maxDim: Int = CARD_SOURCE_MAX_DIM): Bitmap? =
+    readAllBytes(context, uriString)?.let { decodeSampledBytes(it, maxDim) }
+
+/**
+ * As [decodeSampledBitmap], for image bytes already in memory. Decodes at the power-of-two size that
+ * still covers [maxDim] and then scales down to it, so detail isn't lost to rounding (see
+ * [sourceSampleSize]). If memory runs out, it retries at half the size instead of crashing.
+ */
+internal fun decodeSampledBytes(bytes: ByteArray, maxDim: Int): Bitmap? {
     if (bytes.isEmpty()) return null
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -55,12 +67,42 @@ internal fun decodeSampledBitmap(context: Context, uriString: String, maxDim: In
     val h = bounds.outHeight
     if (w <= 0 || h <= 0) return null
 
-    var sample = 1
-    while (max(w, h) / sample > maxDim) sample *= 2
+    var sample = sourceSampleSize(w, h, maxDim, decodePixelBudget())
+    while (true) {
+        try {
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            return applyExifOrientation(scaleToFit(decoded, maxDim), bytes)
+        } catch (e: OutOfMemoryError) {
+            if (max(w, h) / sample <= MIN_RETRY_DIM) throw e
+            sample *= 2
+        }
+    }
+}
 
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-    return applyExifOrientation(decoded, bytes)
+/** Below this longest side, running out of memory isn't something a smaller decode can fix. */
+private const val MIN_RETRY_DIM = 1000
+
+/** Smallest pixel budget: matches the card limit, so small heaps do no worse than before. */
+private const val MIN_DECODE_PIXELS = 4_000_000L
+
+/**
+ * Most pixels to decode at once. Before Android 8, bitmaps share the app's small Java heap, and the
+ * edit pipeline holds about two copies at 4 bytes per pixel, so keep one decode to a sixth of it.
+ */
+private fun decodePixelBudget(): Long =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        MAX_DECODE_PIXELS
+    } else {
+        (Runtime.getRuntime().maxMemory() / 24).coerceIn(MIN_DECODE_PIXELS, MAX_DECODE_PIXELS)
+    }
+
+private fun scaleToFit(bmp: Bitmap, maxDim: Int): Bitmap {
+    val (w, h) = fitWithin(bmp.width, bmp.height, maxDim)
+    if (w == bmp.width && h == bmp.height) return bmp
+    val scaled = bmp.scale(w, h)
+    if (scaled !== bmp) bmp.recycle()
+    return scaled
 }
 
 /**
@@ -259,6 +301,20 @@ internal fun writeJpegDpi(context: Context, bytes: ByteArray, dpi: Int): ByteArr
     } finally {
         tmp.delete()
     }
+}
+
+/**
+ * Bytes [writeJpegDpi] adds to a file. It runs after the size search, so this must be reserved under
+ * the cap. Measured on a tiny image, because the amount depends on ExifInterface, not on the picture.
+ */
+internal fun jpegDpiOverheadBytes(context: Context, dpi: Int): Int {
+    val tiny = createBitmap(1, 1)
+    val plain = try {
+        jpegBytes(tiny, 50)
+    } finally {
+        tiny.recycle()
+    }
+    return (writeJpegDpi(context, plain, dpi).size - plain.size).coerceAtLeast(0)
 }
 
 // ExifInterface RESOLUTION_UNIT value for inches.

@@ -70,7 +70,8 @@ Versions are pinned in [`gradle/libs.versions.toml`](gradle/libs.versions.toml):
 - Jetpack Compose + Material 3, Navigation Compose, Lifecycle/ViewModel, Coroutines
 - ML Kit (on-device): Document Scanner, Latin Text Recognition, Subject Segmentation
 - DataStore (preferences), kotlinx-serialization (task persistence), Coil (thumbnails),
-  ExifInterface (JPEG DPI + orientation), the framework `PdfDocument` (no iText/PDFBox)
+  ExifInterface (JPEG DPI + orientation), the framework `PdfDocument` and a
+  small built-in JPEG PDF writer (no iText/PDFBox)
 - `compileSdk`/`targetSdk = 37`, `minSdk = 24`
 
 > AGP 9 has **built-in Kotlin support**, so the `kotlin-android` plugin is *not* applied; the Kotlin

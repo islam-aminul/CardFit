@@ -1,8 +1,13 @@
 package `in`.firm.consultancy.bayaan.cardfit.data.task
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.net.toUri
+import `in`.firm.consultancy.bayaan.cardfit.data.photo.AndroidPhotoProcessor
+import `in`.firm.consultancy.bayaan.cardfit.data.photo.NoBackgroundSegmenter
+import `in`.firm.consultancy.bayaan.cardfit.domain.PAGE_SOURCE_MAX_DIM
+import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScannedSide
 import `in`.firm.consultancy.bayaan.cardfit.domain.task.DocumentEntry
@@ -21,6 +26,7 @@ import java.io.File
 class AndroidTaskStore(private val context: Context) {
 
     private val root: File get() = File(context.filesDir, TASKS_DIR)
+    private val processor = AndroidPhotoProcessor(context, NoBackgroundSegmenter)
 
     fun taskDir(taskId: String): File = File(root, taskId)
 
@@ -58,13 +64,20 @@ class AndroidTaskStore(private val context: Context) {
 
     /**
      * Copy a captured image (from a `file://`/`content://` source URI) into the task directory under
-     * [destName], returning its pixel dimensions (width, height) for aspect classification. Returns
-     * null if the source can't be read.
+     * [destName], returning its pixel dimensions (width, height) for aspect classification. Any [edit]
+     * is applied to the copy, so thumbnails and exports both show it; the source isn't changed.
+     * Returns null if the source can't be read.
      */
-    suspend fun importImage(taskId: String, sourceUri: String, destName: String): Pair<Int, Int>? =
+    suspend fun importImage(
+        taskId: String,
+        sourceUri: String,
+        destName: String,
+        edit: PhotoEditParams = PhotoEditParams(),
+    ): Pair<Int, Int>? =
         withContext(Dispatchers.IO) {
             val dir = taskDir(taskId).apply { mkdirs() }
             val dest = File(dir, destName)
+            if (!edit.isIdentity) return@withContext importEdited(sourceUri, dest, edit)
             val copied = context.contentResolver.openInputStream(sourceUri.toUri())?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
                 true
@@ -77,6 +90,22 @@ class AndroidTaskStore(private val context: Context) {
             BitmapFactory.decodeFile(dest.absolutePath, bounds)
             bounds.outWidth.coerceAtLeast(0) to bounds.outHeight.coerceAtLeast(0)
         }
+
+    /** Save [sourceUri] to [dest] with [edit] applied, at enough resolution to fill any paper size. */
+    private suspend fun importEdited(sourceUri: String, dest: File, edit: PhotoEditParams): Pair<Int, Int>? {
+        val edited = processor.process(sourceUri, edit, PAGE_SOURCE_MAX_DIM) ?: return null
+        return try {
+            val written = dest.outputStream().use { edited.compress(Bitmap.CompressFormat.JPEG, EDITED_QUALITY, it) }
+            if (written) {
+                edited.width to edited.height
+            } else {
+                dest.delete()
+                null
+            }
+        } finally {
+            edited.recycle()
+        }
+    }
 
     /** Absolute `file://` URI string for an image filename inside a task directory. */
     fun imageUri(taskId: String, fileName: String): String =
@@ -102,5 +131,6 @@ class AndroidTaskStore(private val context: Context) {
     private companion object {
         const val TASKS_DIR = "tasks"
         const val TASK_FILE = "task.json"
+        const val EDITED_QUALITY = 95
     }
 }

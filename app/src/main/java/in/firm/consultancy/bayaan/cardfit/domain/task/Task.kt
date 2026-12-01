@@ -2,6 +2,10 @@ package `in`.firm.consultancy.bayaan.cardfit.domain.task
 
 import `in`.firm.consultancy.bayaan.cardfit.domain.SizeOverride
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
+import `in`.firm.consultancy.bayaan.cardfit.domain.model.FitMode
+import `in`.firm.consultancy.bayaan.cardfit.domain.model.PaperSize
+import `in`.firm.consultancy.bayaan.cardfit.domain.receiptFitsPaper
+import `in`.firm.consultancy.bayaan.cardfit.domain.receiptRealSizeMm
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -34,6 +38,10 @@ enum class EntryKind { DOCUMENT, PHOTO }
  * For [EntryKind.DOCUMENT]: [cardType] is set and [frontImage] (+ optional [backImage]) hold the
  * cropped sides with their pixel dimensions (for aspect classification). For [EntryKind.PHOTO]:
  * [frontImage] holds the single edited photo and [photoWidthMm]/[photoHeightMm] its physical size.
+ * Page edits are already applied to the stored images.
+ *
+ * COMPATIBILITY: sets saved by older versions lack newer fields, so every new field needs a default
+ * that still makes sense for them.
  */
 @Serializable
 data class DocumentEntry(
@@ -50,6 +58,10 @@ data class DocumentEntry(
     val customWidthMm: Double? = null,
     val customHeightMm: Double? = null,
     val sizeOverride: SizeOverride = SizeOverride.AUTOMATIC,
+    // Receipts only: the chosen real-world width. Null = not recorded (older sets).
+    val receiptWidthMm: Double? = null,
+    // Corner trim remembered for the card type when added. Null = the type's default.
+    val roundCorners: Boolean? = null,
     // Photo entries only:
     val photoWidthMm: Double? = null,
     val photoHeightMm: Double? = null,
@@ -62,6 +74,28 @@ data class DocumentEntry(
             EntryKind.PHOTO -> "photo"
             EntryKind.DOCUMENT -> cardType?.slug ?: "document"
         }
+
+    /** Whether exports trim this card's corners. */
+    val trimCorners: Boolean
+        get() = kind == EntryKind.DOCUMENT && cardType?.fitMode == FitMode.ACTUAL_SIZE &&
+            (roundCorners ?: cardType.roundedByDefault)
+
+    /**
+     * The width to place this receipt at on [paper], or null to use the ordinary layout: for anything
+     * else, and for a receipt too big for [paper]. A set's paper is fixed, so unlike single exports it
+     * can't offer a larger one, and placing the receipt at true size would cut its ends off.
+     */
+    fun trueSizeReceiptWidthMm(paper: PaperSize): Double? =
+        receiptWidthMm?.takeIf { cardType == CardType.RECEIPT && fitsOn(paper, it) }
+
+    /** True when this receipt has a chosen width but is too big to print at true size on [paper]. */
+    fun receiptTooBigFor(paper: PaperSize): Boolean =
+        cardType == CardType.RECEIPT && receiptWidthMm != null && !fitsOn(paper, receiptWidthMm)
+
+    private fun fitsOn(paper: PaperSize, widthMm: Double): Boolean {
+        val (realWidthMm, realHeightMm) = receiptRealSizeMm(widthMm, frontWidthPx, frontHeightPx)
+        return receiptFitsPaper(realWidthMm, realHeightMm, paper)
+    }
 
     /** All image filenames this entry owns (for copy/delete bookkeeping). */
     fun imageFiles(): List<String> = listOfNotNull(frontImage, backImage)

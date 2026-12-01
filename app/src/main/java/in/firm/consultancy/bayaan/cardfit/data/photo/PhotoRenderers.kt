@@ -14,6 +14,7 @@ import `in`.firm.consultancy.bayaan.cardfit.data.render.centerCropSrcRect
 import `in`.firm.consultancy.bayaan.cardfit.data.render.decodeSampledBitmap
 import `in`.firm.consultancy.bayaan.cardfit.data.render.jpegByteCount
 import `in`.firm.consultancy.bayaan.cardfit.data.render.jpegBytes
+import `in`.firm.consultancy.bayaan.cardfit.data.render.jpegDpiOverheadBytes
 import `in`.firm.consultancy.bayaan.cardfit.data.render.mmToPtF
 import `in`.firm.consultancy.bayaan.cardfit.data.render.writeJpegDpi
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoGrid
@@ -68,12 +69,13 @@ internal object PhotoRenderers {
                 val target = targetJpegSize(
                     maxBytes = capBytes,
                     startDpi = dpi,
+                    overheadBytes = jpegDpiOverheadBytes(context, dpi),
                     compress = { d, q -> jpegByteCount(pageAt(d), q) },
                 )
                 val finalPage = pageAt(target.dpi)
                 val bytes = jpegBytes(finalPage, target.quality)
                 val tagged = writeJpegDpi(context, bytes, target.dpi)
-                val warning = if (target.belowFloor) {
+                val warning = if (tagged.size > capBytes) {
                     "Couldn't reach the $maxFileSizeKb KB cap; saved the smallest legible " +
                         "version (~${target.dpi} dpi)."
                 } else {

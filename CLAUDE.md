@@ -20,7 +20,7 @@ All processing is on-device. No cloud, no network, no analytics.
 ## 2. Non-negotiable constraints (HARD RULES)
 - **Fully offline.** Do NOT declare the INTERNET permission in the manifest. Do NOT add any networking library (no Retrofit, OkHttp, Ktor, Volley). On-device ML Kit does not need your app's INTERNET permission. (The optional Subject Segmentation model is delivered by Play services itself — still no INTERNET permission in this app.)
 - **No cloud, no analytics, no telemetry, no crash-reporting SDK, no ads.**
-- **No copyleft dependencies.** Do NOT use iText or PDFBox. Use the Android framework `android.graphics.pdf.PdfDocument` for PDF. (kotlinx-serialization-json, used for on-device task JSON, is Apache-2.0 and allowed.)
+- **No copyleft dependencies.** Do NOT use iText or PDFBox. Use the Android framework `android.graphics.pdf.PdfDocument` for card and photo-sheet print PDFs, and the in-repo `domain/JpegPdfWriter` for upload, document and combined PDFs. **Never use `PdfDocument` for size-capped output:** it stores every bitmap losslessly, so the cap is ignored. (kotlinx-serialization-json, used for on-device task JSON, is Apache-2.0 and allowed.)
 - **No real government logos/holograms/emblems.** Card-type tiles and all export-option illustrations use original, generic, stylized drawings only.
 - **Identity numbers never leave the device and never appear in filenames or logs.** Task JSON stores only person names and image filenames — never ID numbers, never absolute device paths.
 - **All image/PDF/OCR work runs off the main thread** (coroutines on Dispatchers.Default/IO).
@@ -37,7 +37,7 @@ All processing is on-device. No cloud, no network, no analytics.
 - **Capture (photos, Phase 13):** Android Photo Picker (`ActivityResultContracts.PickVisualMedia`) for the gallery and `ActivityResultContracts.TakePicture` writing to a private FileProvider URI for the camera. Still no CameraX.
 - OCR: Google ML Kit Text Recognition, **bundled** Latin model (no runtime model download; reinforces offline). Used both for auto-naming (section 10) and the searchable-PDF text layer (Phase 11).
 - Segmentation: ML Kit **Subject Segmentation** (`play-services-mlkit-subject-segmentation`, beta) for opt-in photo background removal. The model is requested from Play services at install time; inference is fully on-device.
-- PDF: framework `PdfDocument`. Raster: framework `android.graphics` (Bitmap/Canvas) + `Bitmap.compress(JPEG, …)`. JPEG DPI metadata via androidx `ExifInterface`.
+- PDF: framework `PdfDocument` (card and photo-sheet print) and `domain/JpegPdfWriter` (everything else). Raster: framework `android.graphics` (Bitmap/Canvas) + `Bitmap.compress(JPEG, …)`. JPEG DPI metadata via androidx `ExifInterface`.
 - Storage: MediaStore (Downloads on API 29+; `WRITE_EXTERNAL_STORAGE` capped at `maxSdkVersion=28` for the legacy path). Sharing: FileProvider + ACTION_SEND / ACTION_SEND_MULTIPLE.
 - Licenses: the Google OSS Licenses Gradle plugin alias is declared in the catalog, but is **not applied** in the app module. Instead the plugin's *release* output is committed as raw resources (`res/raw/oss_licenses`, `oss_license_metadata`) and a custom loader (`data/OssLicenses.kt`) + Compose `LicensesScreen` shows the same attributions in both debug and release. (Deviation from the original "apply the plugin" plan; kept because the plugin only populates data for release builds.)
 - Preview thumbnails: coil-compose (coil3).
@@ -107,7 +107,7 @@ for print; max size only for upload; searchable text only for PDF). Photo and ta
   - FIT_PAGE: **fit-to-area** — scale the entire stack (cards + gaps) by `min(usableW/stackW, usableH/stackH)` (never upscale past full width), then center on the full page. Used by admit cards and by non-standard cards in print, so portrait cards don't overflow.
   - One-sided sessions: center the single image using the same rules.
 - **Aspect-ratio reconciliation:** after scan/crop, the card may not match the target ratio. Crop-to-fit (center-crop the minimal amount); never stretch.
-- **CR-80 detection (Phase 12, `CardClassifier`):** classify the front side by pixel ratio (`longer/shorter`). CR-80 band = **[1.50, 1.75]** (true CR-80 = 85.6/54 = 1.585); outside is `NON_STANDARD`. "Near CR-80" window = **[1.45, 1.85]** (offered as a "Force CR-80" correction). `SizeOverride` ∈ {AUTOMATIC, FORCE_CR80, CUSTOM} resolves to `SizingMode` ∈ {CR80, NON_STANDARD, CUSTOM}: CUSTOM cards default to CUSTOM; everything else to AUTOMATIC (detection).
+- **CR-80 detection (Phase 12, `CardClassifier`):** for card types (`FitMode.ACTUAL_SIZE`) only. **Never size documents or receipts by shape:** passport pages and Legal paper fall inside the CR-80 band; they are always `NON_STANDARD`. For cards, classify the front side by pixel ratio (`longer/shorter`). CR-80 band = **[1.50, 1.75]** (true CR-80 = 85.6/54 = 1.585); outside is `NON_STANDARD`. "Near CR-80" window = **[1.45, 1.85]** (offered as a "Force CR-80" correction). `SizeOverride` ∈ {AUTOMATIC, FORCE_CR80, CUSTOM} resolves to `SizingMode` ∈ {CR80, NON_STANDARD, CUSTOM}: CUSTOM cards default to CUSTOM; everything else to AUTOMATIC (detection).
 
 ## 7. File-size targeting (upload)
 Pure function with an injected compressor `(quality:Int) -> Int /*bytes*/` so it is testable:
@@ -118,13 +118,13 @@ fun chooseQuality(maxBytes, minQuality=30, compress): Result
   // if compress(minQuality) > maxBytes -> signal NEEDS_DOWNSCALE
 ```
 
-Caller flow: render layout bitmap once at target DPI → run chooseQuality. If NEEDS_DOWNSCALE, reduce DPI/dimensions by ~15% and retry, down to a legibility floor (do not go below ~150 dpi effective for a card). If still impossible, save the best-effort smallest legible version and surface a warning to the user — never produce silent unreadable output. For PDF-upload, embed the JPEG-compressed bitmap and include a small overhead margin when comparing to the cap.
+Caller flow: render layout bitmap once at target DPI → run chooseQuality. If NEEDS_DOWNSCALE, reduce DPI/dimensions by ~15% and retry, down to a legibility floor (do not go below ~150 dpi effective for a card). If still impossible, save the best-effort smallest legible version and surface a warning to the user — never produce silent unreadable output. For PDF-upload, store the JPEG bytes unchanged (`JpegPdfWriter`) and reserve `maxOverheadBytes` under the cap. For JPEG, reserve the bytes the DPI tag adds (`jpegDpiOverheadBytes`). Decide the warning from the **finished file's size**, not from the search result.
 
 **Combined PDF (Phase 14, `CombinedSizeTargeting.targetCombinedSize`):** a combined PDF embeds one image per page, so a single shared JPEG quality is chosen for ALL pages at once (the compressor returns the SUM of every page's compressed size). Same binary-search-then-step-DPI-down-to-floor loop and best-effort warning as single documents; reserve `overheadBytes` for PDF structure below the cap.
 
 ## 8. Output generation
 - **PDF (print):** `PdfDocument`; page width/height in points (round to Int); draw each card bitmap into a points-rect at exact physical size; honor crop marks (thin 0.3pt corner ticks just outside each card) when enabled.
-- **PDF (upload):** same engine, FIT_WIDTH sizing, compressed embedded image.
+- **PDF (upload):** `JpegPdfWriter`, FIT_WIDTH sizing for non-standard sizes, the compressed JPEG stored as is.
 - **Searchable PDF text layer (Phase 11):** when enabled (PDF only), overlay the OCR-recognized tokens as an invisible text layer aligned to the image (`TextLayer` maps OCR pixel boxes → page points). Makes the PDF text-selectable/searchable without showing extra glyphs. Default OFF — privacy by default (persisted via DataStore; section 14).
 - **Rounded corners (PVC cards):** when enabled, trim each card's four corners to the ISO/IEC 7810 ID-1 radius (3.18 mm) and fill with the page white — removes the off-colour corner spots the rectangular scan crop leaves when a rounded card is scanned on a coloured surface. Shared anti-aliased helper (`RenderSupport.drawRoundedCardCorners`) applied across print PDF (points), upload JPEG, upload PDF, and the in-app preview (px). Default ON for PAN/Aadhaar/EPIC (`CardType.roundedByDefault`); off for others; not offered for FIT_WIDTH/FIT_PAGE (scaled) types.
 - **JPEG:** render layout to a Bitmap (white background) at target pixel dimensions; `Bitmap.compress(JPEG, quality)`; then write DPI density to the saved file via `ExifInterface` (TAG_X_RESOLUTION, TAG_Y_RESOLUTION = dpi, TAG_RESOLUTION_UNIT = inches).
@@ -168,12 +168,12 @@ Permissions: declare CAMERA; request at runtime before first camera use. `WRITE_
 
 ## 12. Non-functional
 - Background-thread all heavy work; show progress; keep UI responsive.
-- Memory: an A4 page @300dpi ≈ 2480×3508 px ≈ 35 MB ARGB_8888. Downsample inputs with inSampleSize; recycle bitmaps; consider RGB_565 for the page canvas; process sequentially, never hold multiple full-page bitmaps.
+- Memory: an A4 page @300dpi ≈ 2480×3508 px ≈ 35 MB ARGB_8888. Decode inputs only as large as the output needs (`sourceMaxDimPx`), capped at `MAX_DECODE_PIXELS` (lower before Android 8): choose `inSampleSize` with `sourceSampleSize`, then scale down, because rounding down by powers of two alone can halve a scan's resolution; recycle bitmaps; consider RGB_565 for the page canvas; process sequentially, never hold multiple full-page bitmaps.
 - Robust error states: scan/capture canceled, OCR empty, size cap impossible (best-effort + warning), photo too large to fit the print sheet, no free storage, permission denied, segmentation-model not yet downloaded.
 - Retain session state across rotation/process death (ViewModel; persist captured/edited image files, not just in-memory bitmaps). Task data persists as on-device JSON (`AndroidTaskStore`).
 
 ## 13. Testing the agent MUST do
-- JVM unit tests (no Android) for everything in `domain/`. Existing suites (keep green and extend): `UnitsTest`, `LayoutTest`, `LayoutPlannerTest`, `SlugTest`, `FilenameTest`, `ModelsTest`, `QualityTest`, `SizeTargetingTest`, `CombinedSizeTargetingTest`, `NameParserTest`, `TextLayerTest`, `CardClassifierTest`, `DimensionUnitTest`, `PhotoSizeTest`, `PhotoCropTest`, `PhotoGridTest`, `AutoEnhanceTest`, `PhotoFilenameTest`, `TaskFilenameTest`, `task/TaskJsonTest`.
+- JVM unit tests (no Android) for everything in `domain/`. Existing suites (keep green and extend): `UnitsTest`, `LayoutTest`, `LayoutPlannerTest`, `SlugTest`, `FilenameTest`, `ModelsTest`, `QualityTest`, `SizeTargetingTest`, `CombinedSizeTargetingTest`, `NameParserTest`, `TextLayerTest`, `CardClassifierTest`, `DimensionUnitTest`, `PhotoSizeTest`, `PhotoCropTest`, `PhotoGridTest`, `AutoEnhanceTest`, `PhotoFilenameTest`, `TaskFilenameTest`, `task/TaskJsonTest`, `JpegPdfWriterTest`, `SourceSamplingTest`.
 - Cover: mm→pt/px; layout position/size for 1 and 2 cards in each FitMode; slugify; filename builder + collision suffixing; `chooseQuality`/`targetCombinedSize` with a fake (monotonic) compressor (exact-fit, needs-downscale, below-floor); classifier bands; photo grid counts/positions and copy reconciliation; auto-levels; task JSON round-trip.
 - Renderers/scanner/OCR/segmenter are wrapped behind interfaces; provide fakes so ViewModel/exporter logic is testable.
 - Every phase must end with: `./gradlew assembleDebug` succeeds, `./gradlew lint` clean of errors, `./gradlew testDebugUnitTest` green. Report all three. (These require the Android SDK; if the environment has none, say so explicitly rather than claiming a pass.)
@@ -204,6 +204,8 @@ Outputs: **Upload** = one exact-pixel JPEG at the resolved size/DPI (size-target
 
 ## 17. Task mode (Phase 14)
 A `Task` (`id`, `name`, `createdAt`, `documents`, `defaultMaxFileSizeKb?`) groups `DocumentEntry` items (`EntryKind.DOCUMENT` or `PHOTO`), each with its own `personName`, type/size info, and bare image filenames relative to the task directory. Persisted as on-device JSON via `TaskJson` + `AndroidTaskStore` — **never** absolute paths or ID numbers.
+
+**What an entry keeps:** use `ScanSession.firstScan`, never `front`, for a document's scan (`front` goes out of date after a re-scan). Page edits are applied to the entry's stored image. `receiptWidthMm` keeps the receipt's width, and `roundCorners` keeps the trim setting remembered for the card type (null = the type's default). New fields need defaults that suit older saved sets. A set's paper is always A4: a receipt that fits is placed at true size; one that doesn't must never be cropped, so it keeps the ordinary layout, and the print PDF warns that it isn't actual size. If adding fails, the scan is kept and the user is told.
 
 Screens: **Task list** (`TaskListScreen`) and **Task detail** (`TaskDetailScreen`); adding a document or photo reuses flows A/B then returns to the detail. Export (`TaskExporter`): per-entry files for the chosen mode(s), plus an optional **combined multi-page PDF** (`CombinedPdfRenderer`) sized under one shared cap via `targetCombinedSize` (section 7). Image bytes live as app-private files; entries reference them by filename only.
 

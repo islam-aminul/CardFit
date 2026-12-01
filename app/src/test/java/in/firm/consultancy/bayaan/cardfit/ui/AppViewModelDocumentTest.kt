@@ -1,6 +1,7 @@
 package `in`.firm.consultancy.bayaan.cardfit.ui
 
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
+import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.DocumentPage
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputFormat
@@ -50,6 +51,39 @@ class AppViewModelDocumentTest {
         vm.replaceDocumentPage(9, page("x"))
         vm.reorderDocumentPage(0, 9)
         assertEquals(2, vm.state.value.session?.documentPages?.size)
+    }
+
+    /** Regression: application sets used [ScanSession.front], which a re-scan leaves out of date. */
+    @Test
+    fun firstScan_isThePageAsTheUserLeftIt_notTheOriginalCapture() {
+        val vm = vm()
+        vm.selectCardType(CardType.RECEIPT)
+        // As the capture screen does: add the page and copy it into [front].
+        vm.addDocumentPage(page("first-capture"))
+        vm.setFront(page("first-capture").side)
+        vm.setPageWidthMm(0, 80.0)
+        // As the edit screen does: re-scan the page, then save its edits.
+        val edit = PhotoEditParams(rotationDegrees = 90, autoEnhance = true)
+        val current = vm.state.value.session!!.documentPages[0]
+        vm.replaceDocumentPage(0, current.copy(side = page("re-scan").side, edit = edit))
+
+        val scan = vm.state.value.session!!.firstScan!!
+        assertEquals("re-scan", scan.side.imageUri)
+        assertEquals(edit, scan.edit)
+        assertEquals(80.0, scan.widthMm!!, 0.0)
+    }
+
+    @Test
+    fun firstScan_forACardIsItsUneditedFront() {
+        val vm = vm()
+        vm.selectCardType(CardType.PAN)
+        assertNull(vm.state.value.session!!.firstScan)
+        vm.setFront(ScannedSide("front", 1712, 1080))
+        vm.setBack(ScannedSide("back", 1712, 1080))
+        val scan = vm.state.value.session!!.firstScan!!
+        assertEquals(ScannedSide("front", 1712, 1080), scan.side)
+        assertTrue(scan.edit.isIdentity)
+        assertNull(scan.widthMm)
     }
 
     @Test

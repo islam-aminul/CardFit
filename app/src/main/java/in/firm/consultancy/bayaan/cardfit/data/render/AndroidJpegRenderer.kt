@@ -9,6 +9,7 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.PageLayout
 import `in`.firm.consultancy.bayaan.cardfit.domain.Units
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.RenderConfig
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
+import `in`.firm.consultancy.bayaan.cardfit.domain.sourceMaxDimPx
 import `in`.firm.consultancy.bayaan.cardfit.domain.targetJpegSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,9 +25,11 @@ class AndroidJpegRenderer(private val context: Context) : JpegRenderer {
 
     override suspend fun render(session: ScanSession, config: RenderConfig): RenderedOutput =
         withContext(Dispatchers.Default) {
-            val front = decodeSampledBitmap(context, requireNotNull(session.front).imageUri)
+            // Application sets also send full-page documents through here, not just cards.
+            val maxDim = sourceMaxDimPx(session.cardType.fitMode, config.paper, config.dpi)
+            val front = decodeSampledBitmap(context, requireNotNull(session.front).imageUri, maxDim)
                 ?: error("Could not read the front image")
-            val back = session.back?.let { decodeSampledBitmap(context, it.imageUri) }
+            val back = session.back?.let { decodeSampledBitmap(context, it.imageUri, maxDim) }
             val sides = listOfNotNull(front, back)
             try {
                 val layout = planLayout(session, config, sides)
@@ -76,12 +79,13 @@ class AndroidJpegRenderer(private val context: Context) : JpegRenderer {
             val target = targetJpegSize(
                 maxBytes = capBytes,
                 startDpi = config.dpi,
+                overheadBytes = jpegDpiOverheadBytes(context, config.dpi),
                 compress = { dpi, quality -> jpegByteCount(pageAt(dpi), quality) },
             )
             val finalPage = pageAt(target.dpi)
             val bytes = jpegBytes(finalPage, target.quality)
             val tagged = writeJpegDpi(context, bytes, target.dpi)
-            val warning = if (target.belowFloor) {
+            val warning = if (tagged.size > capBytes) {
                 "Couldn't reach the ${config.maxFileSizeKb} KB cap; saved the smallest legible " +
                     "version (~${target.dpi} dpi)."
             } else {

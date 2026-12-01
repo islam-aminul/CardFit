@@ -3,7 +3,9 @@ package `in`.firm.consultancy.bayaan.cardfit.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import `in`.firm.consultancy.bayaan.cardfit.data.AndroidExportSettingsStore
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidFileSaver
+import `in`.firm.consultancy.bayaan.cardfit.data.ExportSettingsStore
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ExportedFile
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
 import `in`.firm.consultancy.bayaan.cardfit.data.ocr.MlKitOcr
@@ -12,15 +14,21 @@ import `in`.firm.consultancy.bayaan.cardfit.data.task.TaskExporter
 import `in`.firm.consultancy.bayaan.cardfit.domain.FileTimestamp
 import `in`.firm.consultancy.bayaan.cardfit.domain.NameParser
 import `in`.firm.consultancy.bayaan.cardfit.domain.SizeOverride
+import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputMode
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
 import `in`.firm.consultancy.bayaan.cardfit.domain.task.DocumentEntry
 import `in`.firm.consultancy.bayaan.cardfit.domain.task.EntryKind
 import `in`.firm.consultancy.bayaan.cardfit.domain.task.Task
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.Calendar
 import java.util.UUID
 
@@ -40,6 +48,7 @@ sealed interface TaskExportState {
 class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = AndroidTaskStore(application)
+    private val exportSettings: ExportSettingsStore = AndroidExportSettingsStore(application)
     private val ocr = MlKitOcr(application)
     private val exporter = TaskExporter(application, store, AndroidFileSaver(application), ::now)
 
@@ -97,41 +106,70 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Add a scanned document to the current task, copying its images and OCR-suggesting a person name. */
-    suspend fun addDocumentEntry(session: ScanSession, sizeOverride: SizeOverride) {
-        val task = current() ?: return
+    /**
+     * Add a scanned document to the current task as the user left it: its images with any page edits
+     * applied, its receipt width, the corner trim remembered for its card type, and an OCR-suggested
+     * person name.
+     *
+     * Returns false, leaving the task unchanged, if anything couldn't be read or saved. The caller
+     * must then keep the scan so the user can try again.
+     */
+    suspend fun addDocumentEntry(session: ScanSession, sizeOverride: SizeOverride): Boolean {
+        val task = current() ?: return false
+        val scan = session.firstScan ?: return false
         val entryId = shortId()
-        val frontUri = session.front?.imageUri ?: return
         val frontName = "$entryId-front.jpg"
-        val frontDims = store.importImage(task.id, frontUri, frontName) ?: return
-
-        var backName: String? = null
-        var backDims: Pair<Int, Int>? = null
-        session.back?.imageUri?.let { backUri ->
-            backName = "$entryId-back.jpg"
-            backDims = store.importImage(task.id, backUri, backName!!)
+        val backName = session.back?.let { "$entryId-back.jpg" }
+        var added = false
+        try {
+            val frontDims = store.importImage(task.id, scan.side.imageUri, frontName, scan.edit) ?: return false
+            val backDims = if (session.back != null && backName != null) {
+                store.importImage(task.id, session.back.imageUri, backName) ?: return false
+            } else {
+                null
+            }
+            val entry = DocumentEntry(
+                id = entryId,
+                personName = suggestName(session.cardType, store.imageUri(task.id, frontName)),
+                kind = EntryKind.DOCUMENT,
+                cardType = session.cardType,
+                frontImage = frontName,
+                frontWidthPx = frontDims.first,
+                frontHeightPx = frontDims.second,
+                backImage = backName,
+                backWidthPx = backDims?.first ?: 0,
+                backHeightPx = backDims?.second ?: 0,
+                customWidthMm = session.customWidthMm,
+                customHeightMm = session.customHeightMm,
+                sizeOverride = sizeOverride,
+                receiptWidthMm = scan.widthMm,
+                roundCorners = exportSettings.cardSettings(session.cardType).first()?.roundCorners,
+            )
+            // Saved before it's shown, so a failed save can't leave an entry that later disappears.
+            val updated = (_tasks.value.find { it.id == task.id } ?: return false).withEntry(entry)
+            store.save(updated)
+            _tasks.value = _tasks.value.map { if (it.id == updated.id) updated else it }
+            added = true
+        } catch (e: IOException) {
+            // Unreadable scan or no free space: reported by the false result.
+        } catch (e: OutOfMemoryError) {
+            // Not enough memory to apply the edits: reported by the false result.
+        } finally {
+            // Also runs when cancelled (e.g. on rotation), so no unused ID images are left behind.
+            if (!added) {
+                withContext(NonCancellable) { store.deleteImages(task.id, listOfNotNull(frontName, backName)) }
+            }
         }
+        return added
+    }
 
-        val suggested = runCatching {
-            NameParser.parse(session.cardType, ocr.recognize(frontUri))?.takeIf { it.isNotBlank() }
-        }.getOrNull()
-
-        val entry = DocumentEntry(
-            id = entryId,
-            personName = suggested.orEmpty(),
-            kind = EntryKind.DOCUMENT,
-            cardType = session.cardType,
-            frontImage = frontName,
-            frontWidthPx = frontDims.first,
-            frontHeightPx = frontDims.second,
-            backImage = backName,
-            backWidthPx = backDims?.first ?: 0,
-            backHeightPx = backDims?.second ?: 0,
-            customWidthMm = session.customWidthMm,
-            customHeightMm = session.customHeightMm,
-            sizeOverride = sizeOverride,
-        )
-        persist(task.withEntry(entry))
+    /** The name OCR finds on a card, or blank. A failed suggestion never blocks adding the document. */
+    private suspend fun suggestName(cardType: CardType, imageUri: String): String = try {
+        NameParser.parse(cardType, ocr.recognize(imageUri)).orEmpty().trim()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ""
     }
 
     /** Add an edited Phase 13 photo to the current task at the given physical size. */

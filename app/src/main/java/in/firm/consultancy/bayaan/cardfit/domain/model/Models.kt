@@ -101,4 +101,10 @@ data class ScanSession(
     // Pages of a standalone multi-page document (empty for cards and for the task flow, which read
     // only [front]/[back]). Purely additive: the card render path never touches this.
     val documentPages: List<DocumentPage> = emptyList(),
-)
+) {
+    /**
+     * The first scan as the user left it. For a document that's its first page, with its edits,
+     * receipt width and any re-scan; [front] is only a copy from capture and can be out of date.
+     */
+    val firstScan: DocumentPage? get() = documentPages.firstOrNull() ?: front?.let { DocumentPage(it) }
+}

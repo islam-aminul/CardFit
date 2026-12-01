@@ -1,9 +1,14 @@
 package `in`.firm.consultancy.bayaan.cardfit.ui.navigation
 
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -226,13 +231,31 @@ fun CardFitNavGraph(
             val scope = rememberCoroutineScope()
             // A set holds single documents: capture exactly one page (no "Add") for document types,
             // and use the existing card scanner for card types.
+            val context = LocalContext.current
+            // Adding takes a moment, so ignore further taps on Next or the document is added twice.
+            var adding by remember { mutableStateOf(false) }
             val addToSet: () -> Unit = {
                 val s = appViewModel.state.value
                 val session = s.session
-                scope.launch {
-                    if (session != null) taskViewModel.addDocumentEntry(session, s.sizeOverride)
-                    appViewModel.reset()
-                    navController.popBackStack(Routes.TASK_DETAIL, inclusive = false)
+                if (session != null && !adding) {
+                    adding = true
+                    scope.launch {
+                        try {
+                            if (taskViewModel.addDocumentEntry(session, s.sizeOverride)) {
+                                appViewModel.reset()
+                                navController.popBackStack(Routes.TASK_DETAIL, inclusive = false)
+                            } else {
+                                // Keep the scan, so it can be tried again.
+                                Toast.makeText(
+                                    context,
+                                    "Couldn't add this to the set. Check your free space, or scan it again.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        } finally {
+                            adding = false
+                        }
+                    }
                 }
             }
             // Collected, not read off .value: reading the StateFlow directly during composition

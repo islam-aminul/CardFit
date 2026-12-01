@@ -31,7 +31,10 @@ interface PhotoProcessor {
      */
     suspend fun process(sourceUri: String, params: PhotoEditParams, maxDim: Int): Bitmap?
 
-    /** Source pixel dimensions (width, height) without a full decode; null if unreadable. */
+    /**
+     * Upright source dimensions (width, height); null if unreadable. Very large images report a
+     * proportionally smaller size, because decodes are capped: rely on the aspect ratio only.
+     */
     suspend fun sourceSize(sourceUri: String): Pair<Int, Int>?
 }
 
@@ -185,15 +188,18 @@ class AndroidPhotoProcessor(
     private fun luminanceHistogram(bitmap: Bitmap): IntArray {
         val w = bitmap.width
         val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val hist = IntArray(256)
-        for (p in pixels) {
-            val r = (p shr 16) and 0xFF
-            val g = (p shr 8) and 0xFF
-            val b = p and 0xFF
-            val lum = (0.299 * r + 0.587 * g + 0.114 * b).toInt().coerceIn(0, 255)
-            hist[lum]++
+        // One row at a time: a full-page scan's pixels would take over 35 MB of Java heap at once.
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+            for (p in row) {
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val lum = (0.299 * r + 0.587 * g + 0.114 * b).toInt().coerceIn(0, 255)
+                hist[lum]++
+            }
         }
         return hist
     }
