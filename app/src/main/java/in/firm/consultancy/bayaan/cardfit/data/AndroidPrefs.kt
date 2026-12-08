@@ -21,6 +21,7 @@ class AndroidPrefs(private val context: Context) : Prefs {
 
     private val searchableKey = booleanPreferencesKey("searchable_text")
     private val unitKey = stringPreferencesKey("dimension_unit")
+    private val historyKey = booleanPreferencesKey("history_enabled")
 
     override val prefs: Flow<UserPrefs> = context.cardFitDataStore.data.map(::readPrefs)
 
@@ -29,6 +30,7 @@ class AndroidPrefs(private val context: Context) : Prefs {
             val updated = transform(readPrefs(stored))
             stored[searchableKey] = updated.searchableText
             stored[unitKey] = updated.unit.name
+            stored[historyKey] = updated.historyEnabled
         }
     }
 
@@ -37,5 +39,6 @@ class AndroidPrefs(private val context: Context) : Prefs {
         // Stored by enum name; an unknown/renamed value falls back to the default rather than throwing.
         unit = stored[unitKey]?.let { runCatching { DimensionUnit.valueOf(it) }.getOrNull() }
             ?: DimensionUnit.CM,
+        historyEnabled = stored[historyKey] ?: true,
     )
 }

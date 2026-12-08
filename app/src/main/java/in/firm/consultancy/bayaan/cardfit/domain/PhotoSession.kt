@@ -13,6 +13,7 @@ package `in`.firm.consultancy.bayaan.cardfit.domain
  * @param autoEnhance deterministic histogram level-stretch (see [autoLevels]).
  * @param removeBackground replace the segmented background with solid white (opt-in; ML Kit).
  */
+@kotlinx.serialization.Serializable
 data class PhotoEditParams(
     val rotationDegrees: Int = 0,
     val crop: CropRect? = null,

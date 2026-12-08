@@ -45,6 +45,7 @@ import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.PageOrientation
 import `in`.firm.consultancy.bayaan.cardfit.ui.AppViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.toCardExportSettings
 import `in`.firm.consultancy.bayaan.cardfit.ui.ExportSettingsViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.ExportUiState
 import `in`.firm.consultancy.bayaan.cardfit.ui.ExportViewModel
@@ -116,7 +117,16 @@ fun PreviewScreen(
     }
 
     fun doSave() {
-        if (session != null) exportViewModel.save(session, state.name, configs)
+        if (session != null) {
+            exportViewModel.save(
+                session = session,
+                name = state.name,
+                configs = configs,
+                settings = state.toCardExportSettings(),
+                historyId = state.historyId,
+                onRecorded = viewModel::setHistoryId,
+            )
+        }
     }
 
     val storagePermissionLauncher = rememberLauncherForActivityResult(

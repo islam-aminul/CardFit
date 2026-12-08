@@ -49,6 +49,8 @@ data class AppState(
     // first receipt has no preselection.
     val lastReceiptWidthMm: Double? = null,
     val name: String = "",
+    // The History item this document was reopened from or last recorded as (null = not yet in History).
+    val historyId: String? = null,
     // True when [name] came from an OCR suggestion (not a manual edit), so a new scan may replace it.
     val nameAutoFilled: Boolean = false,
 ) {
@@ -287,6 +289,24 @@ class AppViewModel : ViewModel() {
     }
 
     fun reset() = _state.update { AppState() }
+
+    /**
+     * Reopen a document from History: its session, name and settings, as if Configure had already
+     * been seeded for its type, so the per-type defaults don't overwrite what was exported.
+     */
+    fun restoreFromHistory(session: ScanSession, settings: CardExportSettings, name: String, historyId: String) {
+        _state.value = AppState(
+            session = session,
+            sizeOverride = CardClassifier.defaultOverride(session.cardType),
+            roundCorners = session.cardType.roundedByDefault,
+            name = name,
+            historyId = historyId,
+        )
+        applyPersistedSettings(session.cardType, settings)
+    }
+
+    /** Remember which History item the current document was recorded as. */
+    fun setHistoryId(id: String) = _state.update { it.copy(historyId = id) }
 
     /**
      * Build one [RenderConfig] for every combination of selected mode x paper x format. Encodes the

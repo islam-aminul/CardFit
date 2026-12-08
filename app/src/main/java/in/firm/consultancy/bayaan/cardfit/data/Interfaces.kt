@@ -87,6 +87,7 @@ data class UserPrefs(
     val lastName: String = "",
     val searchableText: Boolean = false, // Phase 11: persisted searchable-PDF preference (default OFF — privacy by default)
     val unit: DimensionUnit = DimensionUnit.CM, // shared by every size input and dimension readout
+    val historyEnabled: Boolean = true, // Phase 15: keep exports in History (30-day auto-delete)
 )
 
 interface Prefs {

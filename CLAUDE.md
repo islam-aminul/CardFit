@@ -1,19 +1,20 @@
 # CLAUDE.md — CardFit (ID Card & Photo Layout App)
 
 > **Status note.** v1 shipped the ID-card scan-and-layout flow (sections 1–15). The app has since
-> grown four documented phases that this file now covers as part of the spec:
+> grown five documented phases that this file now covers as part of the spec:
 > **Phase 11** searchable-PDF text layer, **Phase 12** aspect-ratio detection & sizing override,
-> **Phase 13** the ID-photo flow, **Phase 14** task mode (multi-document sets). The hard rules in
-> section 2 are unchanged and absolute. "Do not invent features beyond this file" still applies — this
-> file, including the phase sections (16–19), is the spec.
+> **Phase 13** the ID-photo flow, **Phase 14** task mode (multi-document sets), **Phase 15** History.
+> The hard rules in section 2 are unchanged and absolute. "Do not invent features beyond this file"
+> still applies — this file, including the phase sections (16–19), is the spec.
 
 ## 1. What this app does
 **App name: CardFit.** **Package ID (namespace + applicationId): `in.firm.consultancy.bayaan.cardfit`** — fixed and permanent; never change it after first publish.
 
-A privacy-first Android app with three on-device tools:
+A privacy-first Android app with four on-device tools:
 1. **Document/ID layout** — scans both sides of an identity card and lays them out, both sides centered on a single page, sized either at true physical dimensions for printing or compressed under a size cap for portal upload.
 2. **ID-photo studio** (Phase 13) — takes/picks a photo, edits it non-destructively (rotate, crop to a size aspect, brightness/contrast/saturation, deterministic auto-enhance, opt-in background removal), then exports a single sized JPEG (upload) or a single-page print sheet of repeated copies (print).
 3. **Task mode** (Phase 14) — groups several documents and/or photos under a named set (e.g. an application), each with its own person name, and exports them together (including an optional combined multi-page PDF under one shared size cap).
+4. **History** (Phase 15) — keeps exported documents and photos on the device so they can be reopened, changed and exported again without re-scanning; anything unused for 30 days is deleted unless pinned (section 19).
 
 All processing is on-device. No cloud, no network, no analytics.
 
@@ -47,8 +48,9 @@ All processing is on-device. No cloud, no network, no analytics.
   - `model/Models.kt` (CardType, PaperSize, OutputMode/Format, RenderConfig, ScannedSide, ScanSession), `Layout.kt`/`LayoutPlanner.kt` (layout calc), `Units.kt`, `Filename.kt`/`Slug.kt`, `Quality.kt`/`SizeTargeting.kt`/`CombinedSizeTargeting.kt`, `CardClassifier.kt` (Phase 12), `TextLayer.kt` (Phase 11), `NameParser.kt`, `Defaults.kt`, `DimensionUnit.kt`.
   - Photo (Phase 13): `PhotoSize.kt` (PhotoSize/PhotoPaper), `PhotoSession.kt` (PhotoEditParams/ResolvedPhotoSize), `PhotoCrop.kt`, `PhotoGrid.kt`, `AutoEnhance.kt`.
   - Task (Phase 14): `task/Task.kt` (Task/DocumentEntry/EntryKind/TaskJson).
-- `data/` — Android/ML Kit wrapped behind interfaces (`Interfaces.kt`) so they can be faked in tests: `scanner/` (ML Kit document scanner), `ocr/` (ML Kit text recognition), `render/` (AndroidPdfRenderer, AndroidJpegRenderer, RenderSupport), `export/` (Exporter), `photo/` (PhotoProcessor, PhotoExporter, PhotoRenderers, BackgroundSegmenter + ML Kit impl), `task/` (AndroidTaskStore, TaskExporter, CombinedPdfRenderer), `AndroidFileSaver.kt` (MediaStore), `AndroidPrefs.kt` (DataStore), `OssLicenses.kt`.
-- `ui/` — Compose screens + ViewModels (StateFlow state, events in). ViewModels: `AppViewModel` (document flow), `ExportViewModel` (document preview/export), `NameViewModel` (OCR naming), `PhotoViewModel` (photo flow), `TaskViewModel` (task mode), `SettingsViewModel` (DataStore prefs). Reusable components in `ui/components/` (section 11). Navigation in `ui/navigation/CardFitNavGraph.kt`.
+  - History (Phase 15): `history/History.kt` (HistoryItem/DocumentRecord/PhotoRecord/HistoryJson, `HistoryRetention`, `filterHistory`, `toScanSession`).
+- `data/` — Android/ML Kit wrapped behind interfaces (`Interfaces.kt`) so they can be faked in tests: `scanner/` (ML Kit document scanner), `ocr/` (ML Kit text recognition), `render/` (AndroidPdfRenderer, AndroidJpegRenderer, RenderSupport), `export/` (Exporter), `photo/` (PhotoProcessor, PhotoExporter, PhotoRenderers, BackgroundSegmenter + ML Kit impl), `task/` (AndroidTaskStore, TaskExporter, CombinedPdfRenderer), `history/` (AndroidHistoryStore, HistoryCleanupJob), `AndroidFileSaver.kt` (MediaStore), `AndroidPrefs.kt` (DataStore), `OssLicenses.kt`.
+- `ui/` — Compose screens + ViewModels (StateFlow state, events in). ViewModels: `AppViewModel` (document flow), `ExportViewModel` (document preview/export), `NameViewModel` (OCR naming), `PhotoViewModel` (photo flow), `TaskViewModel` (task mode), `HistoryViewModel` (History), `SettingsViewModel` (DataStore prefs). Reusable components in `ui/components/` (section 11). Navigation in `ui/navigation/CardFitNavGraph.kt`.
 - Single source of truth per flow: a `ScanSession` (documents) / `PhotoState` (photos) holds the captured/edited inputs independent of render settings, so the user can re-export to another mode without re-scanning/re-editing. ViewModels retain it across config changes.
 
 ## 5. Domain model
@@ -147,7 +149,7 @@ Template: `{nameSlug}-{docSlug}-{purpose}-{yyMMdd}-{HHmm}.{ext}`
 - If OCR returns nothing, leave the field empty for manual entry; the app stays fully usable.
 
 ## 11. UI flow (Compose, Material 3, visual tiles, progressive disclosure)
-**Home** is the entry point, offering the three flows (document scan, photo, task) plus Settings.
+**Home** is the entry point, offering the three flows (document scan, photo, task) plus Settings, and a **Recent** list of the last few History items with a link to **History** (section 19).
 
 **A. Document/ID flow** (`AppViewModel` + `ExportViewModel`):
 1. **Card type** — tappable tiles with original stylized card illustrations (`CardArtwork`, Compose Canvas; no real emblems). Includes Custom (mm/cm/inch inputs via `CustomSizeDialog`) and Free.
@@ -160,7 +162,7 @@ Template: `{nameSlug}-{docSlug}-{purpose}-{yyMMdd}-{HHmm}.{ext}`
 
 **C. Task flow** (`TaskViewModel`) — section 17: Task list → Task detail → add documents/photos (reusing flows A/B) → export.
 
-**Settings/About** — custom "Open source licenses" screen (section 3) + a short on-device-only privacy statement; persists the searchable-PDF default.
+**Settings/About** — custom "Open source licenses" screen (section 3) + a short on-device-only privacy statement; persists the searchable-PDF default. Also the **Keep history** switch (section 19).
 
 Reusable components (`ui/components/`): `ScreenScaffold`/`ScaffoldBottomBar`, `SelectableCard` (text-only multi-select), `IllustratedTile` + `ExportArtwork` (illustrated outcome tiles), `CardArtwork`, `CustomSizeDialog` (cm/inch), `PhotoCropFrame`.
 
@@ -173,7 +175,7 @@ Permissions: declare CAMERA; request at runtime before first camera use. `WRITE_
 - Retain session state across rotation/process death (ViewModel; persist captured/edited image files, not just in-memory bitmaps). Task data persists as on-device JSON (`AndroidTaskStore`).
 
 ## 13. Testing the agent MUST do
-- JVM unit tests (no Android) for everything in `domain/`. Existing suites (keep green and extend): `UnitsTest`, `LayoutTest`, `LayoutPlannerTest`, `SlugTest`, `FilenameTest`, `ModelsTest`, `QualityTest`, `SizeTargetingTest`, `CombinedSizeTargetingTest`, `NameParserTest`, `TextLayerTest`, `CardClassifierTest`, `DimensionUnitTest`, `PhotoSizeTest`, `PhotoCropTest`, `PhotoGridTest`, `AutoEnhanceTest`, `PhotoFilenameTest`, `TaskFilenameTest`, `task/TaskJsonTest`, `JpegPdfWriterTest`, `SourceSamplingTest`.
+- JVM unit tests (no Android) for everything in `domain/`. Existing suites (keep green and extend): `UnitsTest`, `LayoutTest`, `LayoutPlannerTest`, `SlugTest`, `FilenameTest`, `ModelsTest`, `QualityTest`, `SizeTargetingTest`, `CombinedSizeTargetingTest`, `NameParserTest`, `TextLayerTest`, `CardClassifierTest`, `DimensionUnitTest`, `PhotoSizeTest`, `PhotoCropTest`, `PhotoGridTest`, `AutoEnhanceTest`, `PhotoFilenameTest`, `TaskFilenameTest`, `task/TaskJsonTest`, `JpegPdfWriterTest`, `SourceSamplingTest`, `history/HistoryTest`, and `ui/HistoryRestoreTest` (reopening restores exactly what was exported).
 - Cover: mm→pt/px; layout position/size for 1 and 2 cards in each FitMode; slugify; filename builder + collision suffixing; `chooseQuality`/`targetCombinedSize` with a fake (monotonic) compressor (exact-fit, needs-downscale, below-floor); classifier bands; photo grid counts/positions and copy reconciliation; auto-levels; task JSON round-trip.
 - Renderers/scanner/OCR/segmenter are wrapped behind interfaces; provide fakes so ViewModel/exporter logic is testable.
 - Every phase must end with: `./gradlew assembleDebug` succeeds, `./gradlew lint` clean of errors, `./gradlew testDebugUnitTest` green. Report all three. (These require the Android SDK; if the environment has none, say so explicitly rather than claiming a pass.)
@@ -188,6 +190,7 @@ Permissions: declare CAMERA; request at runtime before first camera use. `WRITE_
 - Rounded-corner trim default = ON for PVC cards (PAN/Aadhaar/EPIC), OFF otherwise; ID-1 corner radius = 3.18 mm.
 - **Photo flow defaults:** default size = Passport (India) 35×45 mm (presets: Passport 35×45, Visa 51×51, Stamp 20×25, Custom); default mode = Upload; **photo upload DPI = 300** (note: higher than document upload's 200, intentional for photo sharpness); default print paper = A4 (photo papers: A4, A5, 4×6 in postcard, Letter); default copies = 4; cut marks default ON; photo print grid margin = 6 mm, gap = 3 mm; background removal & auto-enhance default OFF (opt-in). Copies round UP to fill the last row, then cap at one page.
 - App is closed-source by default (no obligation to publish source).
+- **History defaults:** on; items unused for 30 days (from their last export or reopen) are deleted unless pinned; turning History off deletes everything in it.
 
 ## 15. DO NOT
 - declare INTERNET, add networking, add analytics/ads, use iText/PDFBox/OpenCV, add CameraX, add the `kotlin.android` plugin, reproduce real ID emblems, put ID numbers (or absolute device paths) in filenames/logs/task JSON, block the main thread, hold multiple full-page bitmaps, or add features not in this file.
@@ -213,6 +216,15 @@ Screens: **Task list** (`TaskListScreen`) and **Task detail** (`TaskDetailScreen
 - Keep `domain/` free of Android imports (model URIs are `String`; map at the `data/` boundary).
 - New export options should follow the visual-tile pattern (`IllustratedTile` + a generic `ExportArtwork` illustration), not real previews and not real emblems.
 - Add/extend JVM unit tests for any new pure logic, and run the three Gradle commands (section 13).
+
+## 19. History (Phase 15)
+Recent documents and photos, kept on the device so they can be reopened, changed and exported again without re-scanning. Models in `domain/history/History.kt`; storage in `data/history/AndroidHistoryStore.kt`.
+
+- **What is recorded:** every successful document export (Preview → Export) and photo save or share. A record holds the images (copied into the item's private folder `filesDir/history/<id>/`), the page edits and receipt widths, the export settings, the name, and a small edited thumbnail. Names only: **never ID numbers, never absolute paths** (same rule as task JSON). Re-exporting a reopened item updates the same item (`AppState.historyId` / `PhotoState.historyId`).
+- **Reopening:** documents open at their scan screen (`SCAN` for cards, `DOC_PAGES` for documents and receipts) with their settings already seeded, so Configure's per-type defaults don't overwrite them; photos open at `PHOTO_EDIT`, restored **before** navigating because the crop frame reads the saved crop only on first layout. Screens that "go back" to a step a reopened item skipped (New scan, New photo) open it instead.
+- **Retention:** an item unused for 30 days (from its last export or reopen) is deleted unless pinned. Purged at app start, when History or Home loads, and by a daily framework `JobScheduler` job (`HistoryCleanupJob`; no WorkManager, no extra permissions, rescheduled at every app start).
+- **Controls:** History screen with name search, All/Documents/Photos filter, pin, delete, clear all, and a link to Application sets (which save themselves). About has **Keep history** (default on); turning it off deletes everything in History after a confirmation.
+- **Safety:** `item.json` is written with `AtomicFile`; one shared store instance and lock serialise every change. A History failure never fails an export. Every new field needs a default that suits items saved earlier.
 
 ## graphify
 

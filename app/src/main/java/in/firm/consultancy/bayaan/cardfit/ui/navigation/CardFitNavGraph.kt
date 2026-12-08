@@ -22,6 +22,11 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.model.FitMode
 import `in`.firm.consultancy.bayaan.cardfit.ui.AppViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.PhotoViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.TaskViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.HistoryViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.screens.HistoryScreen
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryItem
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryKind
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.toScanSession
 import `in`.firm.consultancy.bayaan.cardfit.ui.screens.CardTypeScreen
 import `in`.firm.consultancy.bayaan.cardfit.ui.screens.ConfigureScreen
 import `in`.firm.consultancy.bayaan.cardfit.ui.screens.DocumentEditScreen
@@ -63,6 +68,7 @@ object Routes {
     const val TASK_SCAN = "task_scan"
     const val TASK_PHOTO_SOURCE = "task_photo_source"
     const val TASK_PHOTO_EDIT = "task_photo_edit"
+    const val HISTORY = "history"
     const val SETTINGS = "settings"
     const val LICENSES = "licenses"
 }
@@ -78,6 +84,7 @@ fun CardFitNavGraph(
     appViewModel: AppViewModel = viewModel(),
     photoViewModel: PhotoViewModel = viewModel(),
     taskViewModel: TaskViewModel = viewModel(),
+    historyViewModel: HistoryViewModel = viewModel(),
     shortcutRoute: String? = null,
     onShortcutHandled: () -> Unit = {},
 ) {
@@ -91,13 +98,74 @@ fun CardFitNavGraph(
         onShortcutHandled()
     }
 
+    val historyScope = rememberCoroutineScope()
+    val historyEnabled by historyViewModel.historyEnabled.collectAsStateWithLifecycle()
+
+    /**
+     * Reopen a History item in its own flow: documents at their scan screen (to retake or edit pages),
+     * photos at the edit screen. Returns false if its images are missing.
+     */
+    suspend fun openHistoryItem(item: HistoryItem): Boolean {
+        val ready = historyViewModel.prepareToOpen(item) ?: return false
+        when (ready.kind) {
+            HistoryKind.DOCUMENT -> {
+                val record = ready.document ?: return false
+                appViewModel.restoreFromHistory(
+                    session = record.toScanSession { historyViewModel.imageUri(ready, it) },
+                    settings = record.settings,
+                    name = ready.name,
+                    historyId = ready.id,
+                )
+                navController.navigate(
+                    if (record.cardType.fitMode == FitMode.ACTUAL_SIZE) Routes.SCAN else Routes.DOC_PAGES,
+                )
+            }
+            HistoryKind.PHOTO -> {
+                val record = ready.photo ?: return false
+                val source = historyViewModel.imageUri(ready, record.source.file)
+                if (!photoViewModel.restoreFromHistory(ready, source)) return false
+                navController.navigate(Routes.PHOTO_EDIT)
+            }
+        }
+        return true
+    }
+
+    /** Go back to [route] if it's behind us, else open it fresh (reopened items skip earlier screens). */
+    fun popToOrOpen(route: String) {
+        if (!navController.popBackStack(route, inclusive = false)) {
+            navController.navigate(route) { popUpTo(Routes.HOME) { inclusive = false } }
+        }
+    }
+
     NavHost(navController = navController, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
+            val items by historyViewModel.items.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { historyViewModel.refresh() }
+            val context = LocalContext.current
             HomeScreen(
                 onChooseDocument = { navController.navigate(Routes.CARD_TYPE) },
                 onChoosePhoto = { navController.navigate(Routes.PHOTO_SOURCE) },
                 onChooseTasks = { navController.navigate(Routes.TASK_LIST) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                recent = if (historyEnabled) items else emptyList(),
+                thumbnailUri = historyViewModel::thumbnailUri,
+                onOpenRecent = { item ->
+                    historyScope.launch {
+                        if (!openHistoryItem(item)) {
+                            Toast.makeText(context, "Can't reopen this: some of its images are missing.", Toast.LENGTH_LONG).show()
+                            navController.navigate(Routes.HISTORY)
+                        }
+                    }
+                },
+                onOpenHistory = { navController.navigate(Routes.HISTORY) },
+            )
+        }
+        composable(Routes.HISTORY) {
+            HistoryScreen(
+                viewModel = historyViewModel,
+                onOpen = ::openHistoryItem,
+                onOpenSets = { navController.navigate(Routes.TASK_LIST) },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -171,7 +239,7 @@ fun CardFitNavGraph(
                 viewModel = appViewModel,
                 onBack = { navController.popBackStack() },
                 onEditConfig = { navController.popBackStack(Routes.CONFIGURE, inclusive = false) },
-                onNewScan = { navController.popBackStack(Routes.CARD_TYPE, inclusive = false) },
+                onNewScan = { popToOrOpen(Routes.CARD_TYPE) },
                 onStartFresh = { navController.popBackStack(Routes.HOME, inclusive = false) },
             )
         }
@@ -195,7 +263,7 @@ fun CardFitNavGraph(
             PhotoExportScreen(
                 viewModel = photoViewModel,
                 onBack = { navController.popBackStack() },
-                onNewPhoto = { navController.popBackStack(Routes.PHOTO_SOURCE, inclusive = false) },
+                onNewPhoto = { popToOrOpen(Routes.PHOTO_SOURCE) },
                 onStartFresh = { navController.popBackStack(Routes.HOME, inclusive = false) },
             )
         }
@@ -311,6 +379,7 @@ fun CardFitNavGraph(
             SettingsScreen(
                 onBack = { navController.popBackStack() },
                 onOpenLicenses = { navController.navigate(Routes.LICENSES) },
+                onHistoryCleared = historyViewModel::refresh,
             )
         }
         composable(Routes.LICENSES) {

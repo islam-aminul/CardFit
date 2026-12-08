@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
+import `in`.firm.consultancy.bayaan.cardfit.data.history.AndroidHistoryStore
 import `in`.firm.consultancy.bayaan.cardfit.data.UserPrefs
 import `in`.firm.consultancy.bayaan.cardfit.domain.DimensionUnit
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +29,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val unit: StateFlow<DimensionUnit> = prefs.prefs
         .map { it.unit }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DimensionUnit.CM)
+
+    val historyEnabled: StateFlow<Boolean> = prefs.prefs
+        .map { it.historyEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    /** Turning History off also deletes everything it holds, so nothing is kept that isn't shown. */
+    fun setHistoryEnabled(value: Boolean) {
+        viewModelScope.launch {
+            prefs.update { it.copy(historyEnabled = value) }
+            if (!value) AndroidHistoryStore.get(getApplication()).clear()
+        }
+    }
 
     fun setSearchableText(value: Boolean) {
         viewModelScope.launch {

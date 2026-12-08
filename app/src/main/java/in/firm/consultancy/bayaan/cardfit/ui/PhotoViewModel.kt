@@ -6,9 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidExportSettingsStore
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidFileSaver
+import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
 import `in`.firm.consultancy.bayaan.cardfit.data.ExportSettingsStore
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ExportedFile
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
+import `in`.firm.consultancy.bayaan.cardfit.data.history.AndroidHistoryStore
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.AndroidPhotoProcessor
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.MlKitBackgroundSegmenter
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.PhotoExporter
@@ -25,8 +27,11 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoPaper
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoSize
 import `in`.firm.consultancy.bayaan.cardfit.domain.ResolvedPhotoSize
 import `in`.firm.consultancy.bayaan.cardfit.domain.gridLayout
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryItem
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.PhotoRecord
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputMode
 import `in`.firm.consultancy.bayaan.cardfit.domain.resolveCopies
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +79,8 @@ data class PhotoState(
     val printPaper: PhotoPaper = PhotoPaper.A4,
     val requestedCopies: Int = 4,
     val cutMarks: Boolean = true,
+    // The History item this photo was reopened from or last recorded as (null = not yet in History).
+    val historyId: String? = null,
 ) {
     val resolvedSize: ResolvedPhotoSize?
         get() = runCatching { ResolvedPhotoSize.of(size, customWidthMm, customHeightMm) }.getOrNull()
@@ -149,6 +156,8 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     private val processor = AndroidPhotoProcessor(application, segmenter)
     private val exporter = PhotoExporter(application, AndroidFileSaver(application), ::now)
     private val exportSettings: ExportSettingsStore = AndroidExportSettingsStore(application)
+    private val prefs = AndroidPrefs(application)
+    private val history = AndroidHistoryStore.get(application)
 
     // The photo size whose persisted export settings have been applied (seed-once per size; saves
     // are gated on it so the defaults never race the seed and wipe a stored blob).
@@ -378,6 +387,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 files += exporter.savePrint(editedUri, size, s.name, grid, copies.finalCount, s.cutMarks)
             }
         }
+        recordInHistory(editedUri, s)
         _exportState.value = PhotoExportState.Saved(files)
     }
 
@@ -393,6 +403,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 items += exporter.sharePrint(editedUri, size, s.name, grid, copies.finalCount, s.cutMarks)
             }
         }
+        recordInHistory(editedUri, s)
         _pendingShare.value = items
         _exportState.value = PhotoExportState.Idle
     }
@@ -415,6 +426,53 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 _exportState.value = PhotoExportState.Failed(e.message ?: "Couldn't export the photo.")
             }
         }
+    }
+
+    /**
+     * Record this export in History (when it's on), keeping the original image and the edits so the
+     * photo can be changed later. A History failure never fails the export.
+     */
+    private suspend fun recordInHistory(editedUri: String, s: PhotoState) {
+        val source = s.sourceUri ?: return
+        if (!prefs.prefs.first().historyEnabled) return
+        val item = try {
+            history.recordPhoto(
+                existingId = s.historyId,
+                sourceUri = source,
+                edit = s.editParams(),
+                size = s.size,
+                customWidthMm = s.customWidthMm,
+                customHeightMm = s.customHeightMm,
+                settings = s.toPhotoExportSettings(),
+                name = s.name,
+                editedUri = editedUri,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
+        _state.update { it.copy(historyId = item.id) }
+    }
+
+    /**
+     * Reopen a photo from History with its edits, size and export settings. Suspends until the state
+     * is ready: the crop frame reads the saved crop only when it first appears. Returns false if the
+     * image can't be read.
+     */
+    suspend fun restoreFromHistory(item: HistoryItem, sourceUri: String): Boolean {
+        val record = item.photo ?: return false
+        val dims = processor.sourceSize(sourceUri) ?: return false
+        previewJob?.cancel()
+        // Seeded already: the saved settings must win over the size's remembered defaults.
+        settingsSeededFor = record.size
+        _state.value = photoStateFromHistory(record, item.name, item.id, sourceUri, dims.first, dims.second)
+        _exportState.value = PhotoExportState.Idle
+        _pendingShare.value = null
+        loadOriginal(sourceUri)
+        refreshPreview()
+        refreshComparePreview()
+        return true
     }
 
     /**
@@ -473,6 +531,37 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         const val EXPORT_MAX_DIM = 2400
     }
 }
+
+/** The photo state a History [record] reopens to (pure, so it is JVM-testable). */
+fun photoStateFromHistory(
+    record: PhotoRecord,
+    name: String,
+    historyId: String,
+    sourceUri: String,
+    widthPx: Int,
+    heightPx: Int,
+): PhotoState = PhotoState(
+    sourceUri = sourceUri,
+    sourceWidthPx = widthPx,
+    sourceHeightPx = heightPx,
+    rotationDegrees = record.edit.rotationDegrees,
+    cropNorm = record.edit.cropNorm?.let { NormCrop(it.left, it.top, it.right, it.bottom) },
+    brightnessPercent = record.edit.brightnessPercent,
+    contrastPercent = record.edit.contrastPercent,
+    saturationPercent = record.edit.saturationPercent,
+    autoEnhance = record.edit.autoEnhance,
+    removeBackground = record.edit.removeBackground,
+    size = record.size,
+    customWidthMm = record.customWidthMm,
+    customHeightMm = record.customHeightMm,
+    name = name,
+    modes = record.settings.modes,
+    uploadMaxKb = record.settings.uploadMaxKb,
+    printPaper = record.settings.printPaper,
+    requestedCopies = record.settings.requestedCopies,
+    cutMarks = record.settings.cutMarks,
+    historyId = historyId,
+)
 
 /** Snapshot of the photo export settings as this size's persistable blob. */
 fun PhotoState.toPhotoExportSettings(): PhotoExportSettings = PhotoExportSettings(

@@ -21,12 +21,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryItem
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.BayaanCard
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.GhostButton
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.HistoryRow
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.SectionLabel
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.HelpText
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.ScreenScaffold
 import `in`.firm.consultancy.bayaan.cardfit.ui.theme.AccentSoft
@@ -49,6 +54,10 @@ fun HomeScreen(
     onChoosePhoto: () -> Unit,
     onChooseTasks: () -> Unit,
     onOpenSettings: () -> Unit,
+    recent: List<HistoryItem> = emptyList(),
+    thumbnailUri: (HistoryItem) -> String? = { null },
+    onOpenRecent: (HistoryItem) -> Unit = {},
+    onOpenHistory: () -> Unit = {},
 ) {
     ScreenScaffold(
         title = "CardFit",
@@ -95,8 +104,20 @@ fun HomeScreen(
             iconTint = Midnight600,
             onClick = onChooseTasks,
         )
+
+        // Recent work (Phase 15): the last few exports, one tap from reopening.
+        if (recent.isNotEmpty()) {
+            val now = remember(recent) { System.currentTimeMillis() }
+            SectionLabel("Recent", modifier = Modifier.padding(top = 8.dp))
+            recent.take(RECENT_ON_HOME).forEach { item ->
+                HistoryRow(item = item, thumbnailUri = thumbnailUri(item), nowMs = now, onClick = { onOpenRecent(item) })
+            }
+            GhostButton(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) { Text("All history") }
+        }
     }
 }
+
+private const val RECENT_ON_HOME = 3
 
 /** Flow tile (.bv-home-tile): white bordered card, 52dp circular icon, title/subtitle, chevron. */
 @Composable

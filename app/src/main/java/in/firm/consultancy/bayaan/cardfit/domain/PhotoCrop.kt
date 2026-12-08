@@ -8,6 +8,7 @@ import kotlin.math.roundToInt
  *
  * A crop rectangle in source-image pixels (top-left origin). Always within the source bounds.
  */
+@kotlinx.serialization.Serializable
 data class CropRect(val xPx: Int, val yPx: Int, val widthPx: Int, val heightPx: Int)
 
 /**
@@ -16,6 +17,7 @@ data class CropRect(val xPx: Int, val yPx: Int, val widthPx: Int, val heightPx: 
  * decoding (the pixel [CropRect] is tied to a specific source size and mis-lands on a downsampled
  * bitmap). Preferred by the edit pipeline for the user's free crop.
  */
+@kotlinx.serialization.Serializable
 data class CropFraction(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val width: Float get() = right - left
     val height: Float get() = bottom - top

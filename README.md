@@ -46,6 +46,12 @@ CardFit opens to three flows:
 - Reorder / rename / delete entries, set per-entry upload caps.
 - Export each individually or as one **combined multi-page PDF**.
 
+### 🕘 History
+- Every exported document and photo is kept privately on the device, with its edits and settings.
+- **Reopen** one from Home (Recent) or History to change it and export again without re-scanning.
+- Search by name, filter documents/photos, pin, delete, or clear all. Items unused for **30 days are
+  deleted automatically** unless pinned; turn History off in About (which deletes it).
+
 All artwork (card/photo/format tiles) is original schematic illustration — no real logos, emblems,
 or seals.
 

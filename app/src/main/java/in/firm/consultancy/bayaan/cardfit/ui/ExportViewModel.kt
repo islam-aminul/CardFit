@@ -4,22 +4,27 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidFileSaver
+import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ExportedFile
 import `in`.firm.consultancy.bayaan.cardfit.data.export.Exporter
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
+import `in`.firm.consultancy.bayaan.cardfit.data.history.AndroidHistoryStore
 import `in`.firm.consultancy.bayaan.cardfit.data.ocr.MlKitOcr
 import `in`.firm.consultancy.bayaan.cardfit.data.render.AndroidJpegRenderer
 import `in`.firm.consultancy.bayaan.cardfit.data.render.AndroidPdfRenderer
 import `in`.firm.consultancy.bayaan.cardfit.data.render.DocumentJpegRenderer
 import `in`.firm.consultancy.bayaan.cardfit.data.render.DocumentPdfRenderer
+import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
 import `in`.firm.consultancy.bayaan.cardfit.domain.FileTimestamp
 import `in`.firm.consultancy.bayaan.cardfit.domain.PassThroughTextFilter
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.RenderConfig
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Calendar
@@ -50,6 +55,9 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
         clock = ::now,
     )
 
+    private val prefs = AndroidPrefs(application)
+    private val history = AndroidHistoryStore.get(application)
+
     private val _uiState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
     val uiState: StateFlow<ExportUiState> = _uiState.asStateFlow()
 
@@ -74,15 +82,45 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun save(session: ScanSession, name: String, configs: List<RenderConfig>) {
+    /**
+     * Export every config to Downloads, then record the document in History (when it's on) as
+     * [historyId] or a new item; [onRecorded] gets the item's id. A History failure never fails
+     * the export: the files are already saved.
+     */
+    fun save(
+        session: ScanSession,
+        name: String,
+        configs: List<RenderConfig>,
+        settings: CardExportSettings,
+        historyId: String?,
+        onRecorded: (String) -> Unit,
+    ) {
         if (configs.isEmpty()) return
         viewModelScope.launch {
             _uiState.value = ExportUiState.Working
             _uiState.value = try {
-                ExportUiState.Saved(exporter.export(session, name, configs))
+                val files = exporter.export(session, name, configs)
+                recordInHistory(session, name, settings, historyId)?.let(onRecorded)
+                ExportUiState.Saved(files)
             } catch (e: Exception) {
                 ExportUiState.Failed(e.message ?: "Couldn't save the file(s).")
             }
+        }
+    }
+
+    private suspend fun recordInHistory(
+        session: ScanSession,
+        name: String,
+        settings: CardExportSettings,
+        historyId: String?,
+    ): String? {
+        if (!prefs.prefs.first().historyEnabled) return null
+        return try {
+            history.recordDocument(historyId, session, settings, name).id
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
         }
     }
 

@@ -33,6 +33,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryRetention
+import `in`.firm.consultancy.bayaan.cardfit.ui.SettingsViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.bayaanSwitchColors
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -61,7 +72,11 @@ import `in`.firm.consultancy.bayaan.cardfit.ui.theme.TextMuted
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenLicenses: () -> Unit,
+    onHistoryCleared: () -> Unit = {},
+    settingsViewModel: SettingsViewModel = viewModel(),
 ) {
+    val historyEnabled by settingsViewModel.historyEnabled.collectAsStateWithLifecycle()
+    var confirmHistoryOff by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val versionName = remember {
         runCatching {
@@ -139,6 +154,43 @@ fun SettingsScreen(
                         PrivacyLine("Everything stays on your device.")
                         PrivacyLine("No accounts, no tracking, no network access.")
                         PrivacyLine("Files are saved only where you choose.")
+                        PrivacyLine(
+                            if (historyEnabled) {
+                                "History keeps your recent work on this phone; anything unused for " +
+                                    "${HistoryRetention.DAYS} days is deleted."
+                            } else {
+                                "History is off: nothing is kept after you export."
+                            },
+                        )
+                    }
+                }
+
+                // --- history (Phase 15) ---
+                SectionLabel("History")
+                BayaanCard(modifier = Modifier.fillMaxWidth()) {
+                    // The whole row toggles (one switch for screen readers), not just the small switch.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .toggleable(
+                                value = historyEnabled,
+                                role = Role.Switch,
+                                onValueChange = { on ->
+                                    if (on) settingsViewModel.setHistoryEnabled(true) else confirmHistoryOff = true
+                                },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Keep history", style = MaterialTheme.typography.bodyLarge, color = TextHeading)
+                            Text(
+                                "Keeps exported documents and photos so you can change them and export again.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted,
+                            )
+                        }
+                        Switch(checked = historyEnabled, onCheckedChange = null, colors = bayaanSwitchColors())
                     }
                 }
 
@@ -185,7 +237,28 @@ fun SettingsScreen(
             }
         }
     }
+    if (confirmHistoryOff) {
+        HistoryOffDialog(
+            onConfirm = {
+                settingsViewModel.setHistoryEnabled(false)
+                onHistoryCleared()
+                confirmHistoryOff = false
+            },
+            onDismiss = { confirmHistoryOff = false },
+        )
+    }
 }
+
+/** Shown before turning History off, because doing so deletes everything it holds. */
+@Composable
+private fun HistoryOffDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) = ConfirmDialog(
+    title = "Turn off History?",
+    text = "Everything in History is deleted from this phone, including pinned items. " +
+        "Files you exported stay in Downloads.",
+    confirm = "Turn off and delete",
+    onConfirm = onConfirm,
+    onDismiss = onDismiss,
+)
 
 /** One privacy fact with the teal status dot the brand uses in place of bullets. */
 @Composable
