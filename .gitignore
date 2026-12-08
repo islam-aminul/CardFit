@@ -20,3 +20,6 @@ local.properties
 *.keystore
 *.keystore.*
 keystore.properties
+
+# graphify knowledge graph: build output and caches, rebuilt locally (see .graphifyignore).
+graphify-out/

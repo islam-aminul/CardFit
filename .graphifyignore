@@ -1,0 +1,21 @@
+# Files graphify leaves out of the knowledge graph (gitignore syntax; .gitignore applies too).
+
+# graphify's own output
+graphify-out/
+
+# Images: launcher icons, brand marks, and Play Store / app screenshots. They add nothing to
+# a code graph, and each one would need its own vision pass.
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.svg
+
+# A copy of the Bayaan website, kept only as a design reference; not part of the app
+design-system/reference/
+design-system/ui_kits/bayaan-website/
+
+# Generated or vendored files
+design-system/_ds_bundle.js
+gradlew
+gradlew.bat
