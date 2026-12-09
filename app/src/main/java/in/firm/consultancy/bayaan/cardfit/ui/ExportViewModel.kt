@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidFileSaver
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
+import `in`.firm.consultancy.bayaan.cardfit.data.ScratchFiles
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ExportedFile
 import `in`.firm.consultancy.bayaan.cardfit.data.export.Exporter
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
@@ -21,6 +22,7 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.model.RenderConfig
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +51,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     private val exporter = Exporter(
         pdfRenderer = AndroidPdfRenderer(application, ocr, PassThroughTextFilter),
         jpegRenderer = AndroidJpegRenderer(application),
-        documentPdfRenderer = DocumentPdfRenderer(application),
+        documentPdfRenderer = DocumentPdfRenderer(application, ocr, PassThroughTextFilter),
         documentJpegRenderer = DocumentJpegRenderer(application),
         fileSaver = AndroidFileSaver(application),
         clock = ::now,
@@ -61,8 +63,15 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
     val uiState: StateFlow<ExportUiState> = _uiState.asStateFlow()
 
-    private val _previewBytes = MutableStateFlow<ByteArray?>(null)
-    val previewBytes: StateFlow<ByteArray?> = _previewBytes.asStateFlow()
+    /** The laid-out output pages rendered so far (one per document page; one for a card). */
+    private val _previewPages = MutableStateFlow<List<ByteArray>>(emptyList())
+    val previewPages: StateFlow<List<ByteArray>> = _previewPages.asStateFlow()
+
+    /** Whether every page of the preview has been rendered. */
+    private val _previewDone = MutableStateFlow(false)
+    val previewDone: StateFlow<Boolean> = _previewDone.asStateFlow()
+
+    private var previewJob: Job? = null
 
     /** True once a preview attempt finished without producing an image. */
     private val _previewFailed = MutableStateFlow(false)
@@ -71,14 +80,24 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     private val _pendingShare = MutableStateFlow<List<ShareItem>?>(null)
     val pendingShare: StateFlow<List<ShareItem>?> = _pendingShare.asStateFlow()
 
+    /** Render the laid-out pages of the first output; a newer request cancels an older one. */
     fun generatePreview(session: ScanSession, configs: List<RenderConfig>) {
         val config = configs.firstOrNull() ?: return
-        viewModelScope.launch {
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
             _previewFailed.value = false
-            _previewBytes.value = null
-            val bytes = runCatching { exporter.preview(session, config) }.getOrNull()
-            _previewBytes.value = bytes
-            _previewFailed.value = bytes == null
+            _previewDone.value = false
+            _previewPages.value = emptyList()
+            try {
+                exporter.previewPages(session, config) { page -> _previewPages.value = _previewPages.value + page }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _previewFailed.value = _previewPages.value.isEmpty()
+            } catch (e: OutOfMemoryError) {
+                _previewFailed.value = _previewPages.value.isEmpty()
+            }
+            _previewDone.value = true
         }
     }
 
@@ -153,17 +172,16 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     /** Clear all export/preview/share UI state for a fresh document. */
     fun resetForNewSession() {
         _uiState.value = ExportUiState.Idle
-        _previewBytes.value = null
+        previewJob?.cancel()
+        _previewPages.value = emptyList()
+        _previewDone.value = false
         _previewFailed.value = false
         _pendingShare.value = null
     }
 
     /** Delete the cached scanned-side images so nothing leaks into the next document. */
     fun discardScans() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val dir = File(getApplication<Application>().filesDir, "scans")
-            if (dir.exists()) dir.deleteRecursively()
-        }
+        viewModelScope.launch(Dispatchers.IO) { ScratchFiles.discardScans(getApplication()) }
     }
 
     override fun onCleared() {

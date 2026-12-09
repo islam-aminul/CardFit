@@ -13,7 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Deletes History items unused for 30 days, about once a day, even if the app isn't opened. Uses the
+ * Deletes History items unused for the chosen keep period, about once a day, even if the app isn't opened. Uses the
  * framework JobScheduler: no extra library and no extra permission. The job isn't kept across a
  * restart of the phone (that would need RECEIVE_BOOT_COMPLETED); [schedule] runs at every app start
  * and puts it back, and the app also purges then.

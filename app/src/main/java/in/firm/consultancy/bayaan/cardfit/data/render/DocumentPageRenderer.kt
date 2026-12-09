@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.RectF
+import android.net.Uri
 import androidx.core.graphics.createBitmap
 import `in`.firm.consultancy.bayaan.cardfit.data.JpegRenderer
+import `in`.firm.consultancy.bayaan.cardfit.data.Ocr
 import `in`.firm.consultancy.bayaan.cardfit.data.PdfRenderer
 import `in`.firm.consultancy.bayaan.cardfit.data.RenderedOutput
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.AndroidPhotoProcessor
@@ -14,6 +16,13 @@ import `in`.firm.consultancy.bayaan.cardfit.data.photo.NoBackgroundSegmenter
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.PhotoProcessor
 import `in`.firm.consultancy.bayaan.cardfit.domain.Defaults
 import `in`.firm.consultancy.bayaan.cardfit.domain.JpegPdfWriter
+import `in`.firm.consultancy.bayaan.cardfit.domain.LayoutRect
+import `in`.firm.consultancy.bayaan.cardfit.domain.OcrTextLayer
+import `in`.firm.consultancy.bayaan.cardfit.domain.PassThroughTextFilter
+import `in`.firm.consultancy.bayaan.cardfit.domain.PdfTextRun
+import `in`.firm.consultancy.bayaan.cardfit.domain.PtRect
+import `in`.firm.consultancy.bayaan.cardfit.domain.TextLayerFilter
+import `in`.firm.consultancy.bayaan.cardfit.domain.mapImageRectToPage
 import `in`.firm.consultancy.bayaan.cardfit.domain.PAGE_SOURCE_MAX_DIM
 import `in`.firm.consultancy.bayaan.cardfit.domain.PdfPageSpec
 import `in`.firm.consultancy.bayaan.cardfit.domain.Units
@@ -44,9 +53,15 @@ import java.io.File
  * a temporary JPEG (one bitmap held at a time), then pages are re-decoded and composed one-at-a-time
  * during the size-cap search and the final pass — the same disk-backed strategy as the combined-PDF
  * renderer, so the synchronous size-targeting closures never touch the suspend edit pipeline.
+ *
+ * With [RenderConfig.searchableText] (Phase 11) each baked page is OCR'd by [ocr] and its words are
+ * placed as invisible text over the picture, as for cards. Receipts printed at true size get crop
+ * marks when [RenderConfig.cropMarks] is set; full pages fill the sheet, so they have none.
  */
 class DocumentPdfRenderer(
     private val context: Context,
+    private val ocr: Ocr? = null,
+    private val textFilter: TextLayerFilter = PassThroughTextFilter,
     private val processor: PhotoProcessor = AndroidPhotoProcessor(context, NoBackgroundSegmenter),
 ) : PdfRenderer {
 
@@ -55,6 +70,16 @@ class DocumentPdfRenderer(
             require(session.documentPages.isNotEmpty()) { "Document has no pages to export" }
             val prepared = bakePages(context, processor, session, config)
             try {
+                // The searchable text for each page, placed where that page's picture is drawn. Null =
+                // no text layer: the page size comes from the composed page itself.
+                val textSpecs: List<PdfPageSpec?>? = if (config.searchableText && ocr != null) {
+                    prepared.map { page ->
+                        val layer = ocr.recognizeLayer(Uri.fromFile(page.file).toString())
+                        textPageSpec(page, config, layer)
+                    }
+                } else {
+                    null
+                }
                 val dpi: Int
                 val quality: Int
 
@@ -63,7 +88,10 @@ class DocumentPdfRenderer(
                     val target = targetCombinedSize(
                         maxBytes = capBytes,
                         startDpi = Defaults.UPLOAD_DPI,
-                        overheadBytes = JpegPdfWriter.maxOverheadBytes(prepared.map { JpegPdfWriter.UNKNOWN_PAGE }),
+                        overheadBytes = JpegPdfWriter.maxOverheadBytes(
+                            textSpecs?.map { it ?: JpegPdfWriter.UNKNOWN_PAGE }
+                                ?: prepared.map { JpegPdfWriter.UNKNOWN_PAGE },
+                        ),
                         compressTotal = { d, q -> totalBytes(prepared, config, d, q) },
                     )
                     dpi = target.dpi
@@ -72,7 +100,7 @@ class DocumentPdfRenderer(
                     dpi = if (config.mode == OutputMode.PRINT) Defaults.PRINT_DPI else Defaults.UPLOAD_DPI
                     quality = PRINT_JPEG_QUALITY
                 }
-                val bytes = buildPdf(prepared, config, dpi, quality)
+                val bytes = buildPdf(prepared, config, dpi, quality, textSpecs)
                 // Judged on the finished file, so going over the cap can never be silent.
                 val warning = if (capBytes != null && bytes.size > capBytes) {
                     "Couldn't reach the ${config.maxFileSizeKb} KB cap for the document; saved " +
@@ -99,25 +127,55 @@ class DocumentPdfRenderer(
         return total
     }
 
-    private fun buildPdf(prepared: List<PreparedPage>, config: RenderConfig, dpi: Int, quality: Int): ByteArray {
+    private fun buildPdf(
+        prepared: List<PreparedPage>,
+        config: RenderConfig,
+        dpi: Int,
+        quality: Int,
+        textSpecs: List<PdfPageSpec?>?,
+    ): ByteArray {
         val writer = JpegPdfWriter()
-        for (page in prepared) {
-            val composed = composePreparedPage(page, config, dpi) ?: continue
+        prepared.forEachIndexed { index, page ->
+            val composed = composePreparedPage(page, config, dpi) ?: return@forEachIndexed
             val jpeg = try {
                 jpegBytes(composed.bitmap, quality)
             } finally {
                 composed.bitmap.recycle()
             }
             writer.addPage(
-                PdfPageSpec(Units.mmToPoints(composed.widthMm), Units.mmToPoints(composed.heightMm)),
+                textSpecs?.getOrNull(index)
+                    ?: PdfPageSpec(Units.mmToPoints(composed.widthMm), Units.mmToPoints(composed.heightMm)),
                 jpeg,
             )
         }
         return writer.finish()
     }
 
+    /**
+     * The page size plus [layer]'s words mapped onto where the page's picture is drawn. The layout
+     * doesn't depend on the dpi, so a cheap low-dpi compose gives the geometry. Null if the page
+     * can't be composed or nothing was recognised.
+     */
+    private fun textPageSpec(page: PreparedPage, config: RenderConfig, layer: OcrTextLayer): PdfPageSpec? {
+        if (layer.imageWidthPx <= 0 || layer.imageHeightPx <= 0 || layer.elements.isEmpty()) return null
+        val composed = composePreparedPage(page, config, GEOMETRY_DPI) ?: return null
+        composed.bitmap.recycle()
+        val c = composed.content
+        val rect = PtRect(
+            left = Units.mmToPoints(c.xMm),
+            top = Units.mmToPoints(c.yMm),
+            right = Units.mmToPoints(c.xMm + c.widthMm),
+            bottom = Units.mmToPoints(c.yMm + c.heightMm),
+        )
+        val runs = textFilter.filter(layer.elements, page.cardType).map { element ->
+            PdfTextRun(element.text, mapImageRectToPage(element.box, layer.imageWidthPx, layer.imageHeightPx, rect))
+        }
+        return PdfPageSpec(Units.mmToPoints(composed.widthMm), Units.mmToPoints(composed.heightMm), runs)
+    }
+
     private companion object {
         const val PRINT_JPEG_QUALITY = 92
+        const val GEOMETRY_DPI = 24
     }
 }
 
@@ -197,8 +255,16 @@ class DocumentJpegRenderer(
 /** A page whose edits have been baked to a temp JPEG on disk, plus the metadata to lay it out. */
 internal class PreparedPage(val file: File, val cardType: CardType, val widthMm: Double?)
 
-/** One composed document page: its physical size (mm) and the rendered bitmap (caller recycles). */
-internal class ComposedDocumentPage(val widthMm: Double, val heightMm: Double, val bitmap: Bitmap)
+/**
+ * One composed document page: its physical size (mm), where the picture sits on it ([content], mm),
+ * and the rendered bitmap (caller recycles).
+ */
+internal class ComposedDocumentPage(
+    val widthMm: Double,
+    val heightMm: Double,
+    val content: LayoutRect,
+    val bitmap: Bitmap,
+)
 
 /**
  * Bake every page's non-destructive edits into a temporary JPEG (one bitmap in memory at a time),
@@ -253,7 +319,7 @@ private fun composeFullPage(edited: Bitmap, config: RenderConfig, dpi: Int): Com
     )
     val layout = planLayout(pageSession, config, listOf(edited))
     val bitmap = composePageBitmap(layout, listOf(edited), dpi, cardPaint(config.grayscale))
-    return ComposedDocumentPage(layout.pageWidthMm, layout.pageHeightMm, bitmap)
+    return ComposedDocumentPage(layout.pageWidthMm, layout.pageHeightMm, layout.cards.first(), bitmap)
 }
 
 internal fun composeReceiptPage(edited: Bitmap, widthMm: Double?, config: RenderConfig, dpi: Int): ComposedDocumentPage {
@@ -275,7 +341,10 @@ internal fun composeReceiptPage(edited: Bitmap, widthMm: Double?, config: Render
     val top = mmToPxF((paperHmm - drawHmm) / 2.0, dpi)
     val dst = RectF(left, top, left + mmToPxF(drawWmm, dpi), top + mmToPxF(drawHmm, dpi))
     canvas.drawBitmap(edited, centerCropSrcRect(edited, dst.width(), dst.height()), dst, cardPaint(config.grayscale))
-    return ComposedDocumentPage(paperWmm, paperHmm, bmp)
+    // A receipt printed at true size is cut out of the sheet: mark its corners when asked.
+    if (config.cropMarks) drawCropMarks(canvas, dst, unitsPerPt = dpi / 72f)
+    val content = LayoutRect((paperWmm - drawWmm) / 2.0, (paperHmm - drawHmm) / 2.0, drawWmm, drawHmm)
+    return ComposedDocumentPage(paperWmm, paperHmm, content, bmp)
 }
 
 private const val BAKE_QUALITY = 95

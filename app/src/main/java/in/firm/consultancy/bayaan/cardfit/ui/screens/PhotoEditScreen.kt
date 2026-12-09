@@ -54,6 +54,7 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoSize
 import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.PhotoViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.SettingsViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.SwitchRow
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.BayaanTopBar
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.CustomSizeDialog
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.GhostButton
@@ -309,16 +310,8 @@ private fun LocalContentColorOf(selected: Boolean): Color =
 
 /** A compact half-width toggle (label + Switch) so two can share one row. */
 @Composable
-private fun ToggleCell(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Ink, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, colors = bayaanSwitchColors())
-    }
-}
+private fun ToggleCell(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
+    SwitchRow(label, checked, onChange, modifier, labelStyle = MaterialTheme.typography.bodyMedium)
 
 /**
  * A -100..100 adjustment slider that updates a smooth local value while dragging and commits to the

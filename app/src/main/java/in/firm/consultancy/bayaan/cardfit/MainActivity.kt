@@ -13,11 +13,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
+import `in`.firm.consultancy.bayaan.cardfit.data.ScratchFiles
 import `in`.firm.consultancy.bayaan.cardfit.data.history.AndroidHistoryStore
 import `in`.firm.consultancy.bayaan.cardfit.data.history.HistoryCleanupJob
 import `in`.firm.consultancy.bayaan.cardfit.ui.navigation.CardFitNavGraph
 import `in`.firm.consultancy.bayaan.cardfit.ui.navigation.Routes
 import `in`.firm.consultancy.bayaan.cardfit.ui.theme.CardFitTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -30,7 +32,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         shortcutRoute = routeForIntent(intent)
-        // History: delete anything unused for 30 days now, and keep the daily clean-up scheduled.
+        // A fresh start has no flow in progress: delete scans and photos left by an unfinished one.
+        // (After Android stopped the app, savedInstanceState is set and the flow is restored instead.)
+        if (savedInstanceState == null) {
+            lifecycleScope.launch(Dispatchers.IO) { runCatching { ScratchFiles.cleanUpAtLaunch(applicationContext) } }
+        }
+        // History: delete anything past its keep period now, and keep the daily clean-up scheduled.
         HistoryCleanupJob.schedule(applicationContext)
         lifecycleScope.launch {
             runCatching { AndroidHistoryStore.get(applicationContext).purgeExpired() }

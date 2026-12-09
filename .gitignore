@@ -23,3 +23,6 @@ keystore.properties
 
 # graphify knowledge graph: build output and caches, rebuilt locally (see .graphifyignore).
 graphify-out/
+
+# Kotlin compiler session data (Kotlin 2.x).
+.kotlin/

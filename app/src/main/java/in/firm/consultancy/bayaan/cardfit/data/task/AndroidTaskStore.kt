@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.net.toUri
+import androidx.core.util.AtomicFile
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.AndroidPhotoProcessor
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.NoBackgroundSegmenter
 import `in`.firm.consultancy.bayaan.cardfit.domain.PAGE_SOURCE_MAX_DIM
@@ -16,6 +17,7 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.task.TaskJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * On-device task persistence (CLAUDE.md Phase 14, item 3). Each task lives in its own private
@@ -33,21 +35,34 @@ class AndroidTaskStore(private val context: Context) {
     /** Load all saved tasks (newest first), skipping any directory without a readable task.json. */
     suspend fun loadAll(): List<Task> = withContext(Dispatchers.IO) {
         val dirs = root.listFiles()?.filter { it.isDirectory } ?: return@withContext emptyList()
-        dirs.mapNotNull { dir ->
-            val json = File(dir, TASK_FILE).takeIf { it.exists() }?.readText() ?: return@mapNotNull null
-            runCatching { TaskJson.decode(json) }.getOrNull()
-        }.sortedByDescending { it.createdAt }
+        dirs.mapNotNull(::read).sortedByDescending { it.createdAt }
     }
 
-    suspend fun load(taskId: String): Task? = withContext(Dispatchers.IO) {
-        val file = File(taskDir(taskId), TASK_FILE)
-        if (!file.exists()) return@withContext null
-        runCatching { TaskJson.decode(file.readText()) }.getOrNull()
-    }
+    suspend fun load(taskId: String): Task? = withContext(Dispatchers.IO) { read(taskDir(taskId)) }
 
+    /**
+     * Save [task] atomically: [AtomicFile] writes a new file and swaps it in, so running out of space
+     * mid-write leaves the previous version instead of a half-written set. Throws [IOException] if
+     * it can't be written.
+     */
     suspend fun save(task: Task) = withContext(Dispatchers.IO) {
         val dir = taskDir(task.id).apply { mkdirs() }
-        File(dir, TASK_FILE).writeText(TaskJson.encode(task))
+        val atomic = AtomicFile(File(dir, TASK_FILE))
+        val out = atomic.startWrite()
+        try {
+            out.write(TaskJson.encode(task).toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(out)
+        } catch (e: IOException) {
+            atomic.failWrite(out)
+            throw e
+        }
+    }
+
+    /** Read a task directory's task.json (or its backup after an interrupted write); null if unreadable. */
+    private fun read(dir: File): Task? {
+        val file = File(dir, TASK_FILE)
+        if (!file.exists() && !File(dir, "$TASK_FILE.bak").exists()) return null
+        return runCatching { TaskJson.decode(AtomicFile(file).readFully().toString(Charsets.UTF_8)) }.getOrNull()
     }
 
     /** Delete the whole task directory, including every image file it owns. */

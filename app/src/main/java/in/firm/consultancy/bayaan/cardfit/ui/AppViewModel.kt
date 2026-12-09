@@ -1,5 +1,6 @@
 package `in`.firm.consultancy.bayaan.cardfit.ui
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardClassifier
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
 
 /**
  * UI state for the whole capture -> configure -> export flow.
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.update
  * The [session] is the single source of truth for captured sides (CLAUDE.md section 4) and is kept
  * independent of the render settings, so the user can re-export to another mode without re-scanning.
  */
+@Serializable
 data class AppState(
     val session: ScanSession? = null,
     // Render-settings draft (independent of [session]). Purpose, paper, and format are all
@@ -62,13 +65,17 @@ data class AppState(
 /**
  * Activity-scoped ViewModel holding the [ScanSession] and render-settings draft across navigation
  * and configuration changes. State mutation is synchronous (no coroutines), keeping it trivially
- * JVM-testable. Persisting captured files across process death (section 12) comes with the real
- * scanner integration.
+ * JVM-testable. The scans are private files (`filesDir/scans`), and the whole state is kept in
+ * [savedState], so the document survives Android stopping the app in the background (section 12).
  */
-class AppViewModel : ViewModel() {
+class AppViewModel(private val savedState: SavedStateHandle) : ViewModel() {
 
-    private val _state = MutableStateFlow(AppState())
+    private val _state = MutableStateFlow(savedState.restoreDraft(KEY_STATE, AppState.serializer()) ?: AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
+
+    init {
+        savedState.saveDraft(KEY_STATE, AppState.serializer()) { _state.value }
+    }
 
     fun selectCardType(
         type: CardType,
@@ -330,7 +337,8 @@ class AppViewModel : ViewModel() {
                                 format = format,
                                 dpi = if (mode == OutputMode.PRINT) Defaults.PRINT_DPI else Defaults.UPLOAD_DPI,
                                 grayscale = s.grayscale,
-                                cropMarks = mode == OutputMode.PRINT && s.cropMarks,
+                                cropMarks = mode == OutputMode.PRINT && s.cropMarks &&
+                                    s.session?.cardType?.hasCropMarks != false,
                                 roundCorners = s.roundCorners,
                                 maxFileSizeKb = if (mode == OutputMode.UPLOAD) s.maxFileSizeKb else null,
                                 searchableText = s.searchableText && format == OutputFormat.PDF,
@@ -347,6 +355,7 @@ class AppViewModel : ViewModel() {
 
     companion object {
         const val MAX_PAPERS = 2
+        private const val KEY_STATE = "document_draft"
     }
 
     private inline fun updateSession(crossinline transform: (ScanSession) -> ScanSession) {

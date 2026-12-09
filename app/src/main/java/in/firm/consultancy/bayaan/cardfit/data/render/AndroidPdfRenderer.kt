@@ -183,30 +183,6 @@ class AndroidPdfRenderer(
         }
     }
 
-    /** Thin 0.3pt corner ticks placed just outside each card corner (print crop marks). */
-    private fun drawCropMarks(canvas: Canvas, rect: RectF) {
-        val mark = Paint().apply {
-            color = Color.BLACK
-            style = Paint.Style.STROKE
-            strokeWidth = 0.3f
-            isAntiAlias = true
-        }
-        val len = 6f
-        val gap = 2f
-        // Top-left
-        canvas.drawLine(rect.left - gap - len, rect.top, rect.left - gap, rect.top, mark)
-        canvas.drawLine(rect.left, rect.top - gap - len, rect.left, rect.top - gap, mark)
-        // Top-right
-        canvas.drawLine(rect.right + gap, rect.top, rect.right + gap + len, rect.top, mark)
-        canvas.drawLine(rect.right, rect.top - gap - len, rect.right, rect.top - gap, mark)
-        // Bottom-left
-        canvas.drawLine(rect.left - gap - len, rect.bottom, rect.left - gap, rect.bottom, mark)
-        canvas.drawLine(rect.left, rect.bottom + gap, rect.left, rect.bottom + gap + len, mark)
-        // Bottom-right
-        canvas.drawLine(rect.right + gap, rect.bottom, rect.right + gap + len, rect.bottom, mark)
-        canvas.drawLine(rect.right, rect.bottom + gap, rect.right, rect.bottom + gap + len, mark)
-    }
-
     /**
      * The OCR text for each placed side. Each side maps its own boxes into its own layout rect (in
      * points) via [mapImageRectToPage], so text aligns with that side's picture. Elements pass

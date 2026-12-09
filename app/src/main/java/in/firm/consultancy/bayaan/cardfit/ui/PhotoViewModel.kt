@@ -2,12 +2,16 @@ package `in`.firm.consultancy.bayaan.cardfit.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidExportSettingsStore
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidFileSaver
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
 import `in`.firm.consultancy.bayaan.cardfit.data.ExportSettingsStore
+import `in`.firm.consultancy.bayaan.cardfit.data.ScratchFiles
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ExportedFile
 import `in`.firm.consultancy.bayaan.cardfit.data.export.ShareItem
 import `in`.firm.consultancy.bayaan.cardfit.data.history.AndroidHistoryStore
@@ -42,9 +46,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import kotlinx.serialization.Serializable
 import java.util.Calendar
 
 /** A crop rectangle in fractions of the (rotated) source, 0..1. Null = full frame (free, no crop). */
+@Serializable
 data class NormCrop(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val width: Float get() = right - left
     val height: Float get() = bottom - top
@@ -55,6 +62,7 @@ data class NormCrop(val left: Float, val top: Float, val right: Float, val botto
  * size, and the upload/print export settings. The original image URI is never overwritten — every
  * preview/export re-derives from it, so edits are always revertible.
  */
+@Serializable
 data class PhotoState(
     val sourceUri: String? = null,
     val sourceWidthPx: Int = 0,
@@ -150,7 +158,11 @@ sealed interface PhotoExportState {
  * and upload/print export from a single edited image. The Android-backed processor/segmenter/exporter
  * live here so the rest of the UI stays declarative.
  */
-class PhotoViewModel(application: Application) : AndroidViewModel(application) {
+class PhotoViewModel(
+    application: Application,
+    // Keeps the photo and its edits across process death (the camera can push the app out of memory).
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
 
     private val segmenter = MlKitBackgroundSegmenter()
     private val processor = AndroidPhotoProcessor(application, segmenter)
@@ -188,8 +200,29 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var previewJob: Job? = null
 
-    fun setSource(uri: String) {
+    init {
+        savedState.restoreDraft(KEY_STATE, PhotoState.serializer())?.let { restored ->
+            // Its settings were already applied before the app was stopped.
+            settingsSeededFor = restored.size
+            _state.value = restored
+            restored.sourceUri?.let { uri ->
+                viewModelScope.launch {
+                    loadOriginal(uri)
+                    refreshPreview()
+                    refreshComparePreview()
+                }
+            }
+        }
+        savedState.saveDraft(KEY_STATE, PhotoState.serializer()) { _state.value }
+    }
+
+    /**
+     * Start editing [picked] (from the photo picker or the camera). The flow works on a private copy:
+     * the picker's permission ends when the app is stopped, and the camera's file is in the cache.
+     */
+    fun setSource(picked: String) {
         viewModelScope.launch {
+            val uri = keepPrivateCopy(picked)
             val size = processor.sourceSize(uri)
             // The crop frame (pan/zoom) is owned by the edit screen, which pushes the resulting crop
             // via [setCropNorm]; we only record the source + its dimensions here.
@@ -208,6 +241,29 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
             refreshPreview()
             refreshComparePreview()
         }
+    }
+
+    /** Copy [uri] into the photo folder; on failure keep using [uri] as it is. */
+    private suspend fun keepPrivateCopy(uri: String): String = withContext(Dispatchers.IO) {
+        val context = getApplication<Application>()
+        val dir = ScratchFiles.photoDir(context).apply { mkdirs() }
+        val dest = File(dir, "source-${System.currentTimeMillis()}.jpg")
+        val copied = try {
+            context.contentResolver.openInputStream(uri.toUri())?.use { input ->
+                dest.outputStream().use { input.copyTo(it) }
+            } != null
+        } catch (e: IOException) {
+            false
+        } catch (e: SecurityException) {
+            false
+        }
+        if (!copied || dest.length() <= 0L) {
+            dest.delete()
+            return@withContext uri
+        }
+        // The camera app's original is no longer needed.
+        ScratchFiles.discardCameraCaptures(context)
+        Uri.fromFile(dest).toString()
     }
 
     private suspend fun loadOriginal(uri: String) {
@@ -501,9 +557,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         _state.value = PhotoState()
         _exportState.value = PhotoExportState.Idle
         _pendingShare.value = null
-        viewModelScope.launch(Dispatchers.IO) {
-            File(getApplication<Application>().filesDir, "photo").deleteRecursively()
-        }
+        viewModelScope.launch(Dispatchers.IO) { ScratchFiles.discardPhotoWork(getApplication()) }
     }
 
     override fun onCleared() {
@@ -527,6 +581,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private companion object {
+        const val KEY_STATE = "photo_draft"
         const val PREVIEW_MAX_DIM = 1200
         const val EXPORT_MAX_DIM = 2400
     }

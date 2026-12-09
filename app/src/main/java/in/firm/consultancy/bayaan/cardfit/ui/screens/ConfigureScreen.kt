@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +38,7 @@ import `in`.firm.consultancy.bayaan.cardfit.ui.AppViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.ExportSettingsViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.PersistCardSettingsEffect
 import `in`.firm.consultancy.bayaan.cardfit.ui.SettingsViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.SwitchRow
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.BayaanTextField
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.CardPrintArt
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.CardUploadArt
@@ -91,8 +93,9 @@ fun ConfigureScreen(
     val persistedSearchable by settingsViewModel.searchableText.collectAsStateWithLifecycle()
     var seededSearchable by remember { mutableStateOf(false) }
     LaunchedEffect(persistedSearchable) {
+        val saved = persistedSearchable ?: return@LaunchedEffect // not read yet
         if (!seededSearchable) {
-            viewModel.setSearchableText(persistedSearchable)
+            viewModel.setSearchableText(saved)
             seededSearchable = true
         }
     }
@@ -161,7 +164,7 @@ fun ConfigureScreen(
             OutputMode.entries.forEach { mode ->
                 IllustratedTile(
                     label = mode.label(),
-                    subtitle = mode.subtitle(),
+                    subtitle = mode.subtitle(state.session?.cardType),
                     selected = mode in state.selectedModes,
                     onClick = { viewModel.toggleMode(mode) },
                     artwork = { accent ->
@@ -252,9 +255,10 @@ fun ConfigureScreen(
             )
         }
 
-        // --- Crop marks: when Print is selected ---
-        if (printSelected) {
+        // --- Crop marks: when Print is selected, for anything cut out of the sheet (not full pages) ---
+        if (printSelected && state.session?.cardType?.hasCropMarks == true) {
             ToggleRow("Crop marks (print)", state.cropMarks, viewModel::setCropMarks)
+            HelpText("Thin marks just outside each corner, to cut along after printing.")
         }
 
         // --- Searchable text: when PDF is selected ---
@@ -333,40 +337,29 @@ private fun OutputMode.label(): String = when (this) {
     OutputMode.UPLOAD -> "Upload"
 }
 
-private fun OutputMode.subtitle(): String = when (this) {
-    OutputMode.PRINT -> "Both sides, true size"
-    OutputMode.UPLOAD -> "Compressed to a cap"
+/** What each purpose produces for [type]: cards print both sides at true size, pages fit the sheet. */
+private fun OutputMode.subtitle(type: CardType?): String = when (this) {
+    OutputMode.PRINT -> when (type) {
+        CardType.FULL_PAGE_DOCUMENT -> "Full page on paper"
+        CardType.RECEIPT -> "True size on paper"
+        else -> "Both sides, true size"
+    }
+    OutputMode.UPLOAD -> "Small file for portals"
 }
 
 private fun OutputFormat.subtitle(): String = when (this) {
-    OutputFormat.PDF -> "Vector, searchable"
+    OutputFormat.PDF -> "Document, any pages"
     OutputFormat.JPEG -> "Single flat image"
 }
 
+/** A Configure toggle: the shared [SwitchRow], tappable along its whole width. */
 @Composable
 private fun ToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = if (enabled) Ink else TextMuted,
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            colors = bayaanSwitchColors(),
-        )
-    }
-}
+) = SwitchRow(label, checked, onCheckedChange, enabled = enabled, labelStyle = MaterialTheme.typography.bodyMedium)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

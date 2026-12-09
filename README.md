@@ -49,8 +49,9 @@ CardFit opens to three flows:
 ### 🕘 History
 - Every exported document and photo is kept privately on the device, with its edits and settings.
 - **Reopen** one from Home (Recent) or History to change it and export again without re-scanning.
-- Search by name, filter documents/photos, pin, delete, or clear all. Items unused for **30 days are
-  deleted automatically** unless pinned; turn History off in About (which deletes it).
+- Search by name, filter documents/photos, pin, delete, or clear all. Items you haven't used for **1 month
+  are deleted automatically** unless pinned. In About you can keep them for 3 months, 6 months, 1 year or
+  2 years instead, turn automatic deletion off, or turn History off (which deletes it).
 
 All artwork (card/photo/format tiles) is original schematic illustration — no real logos, emblems,
 or seals.

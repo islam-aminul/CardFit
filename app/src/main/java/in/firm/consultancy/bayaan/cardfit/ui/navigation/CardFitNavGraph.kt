@@ -17,7 +17,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import `in`.firm.consultancy.bayaan.cardfit.data.ScratchFiles
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.FitMode
 import `in`.firm.consultancy.bayaan.cardfit.ui.AppViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.PhotoViewModel
@@ -311,6 +314,8 @@ fun CardFitNavGraph(
                         try {
                             if (taskViewModel.addDocumentEntry(session, s.sizeOverride)) {
                                 appViewModel.reset()
+                                // The set keeps its own copy; the scans themselves aren't needed now.
+                                withContext(Dispatchers.IO) { ScratchFiles.discardScans(context) }
                                 navController.popBackStack(Routes.TASK_DETAIL, inclusive = false)
                             } else {
                                 // Keep the scan, so it can be tried again.
@@ -358,17 +363,35 @@ fun CardFitNavGraph(
         }
         composable(Routes.TASK_PHOTO_EDIT) {
             val scope = rememberCoroutineScope()
+            val context = LocalContext.current
+            // Adding takes a moment, so ignore further taps on Next or the photo is added twice.
+            var adding by remember { mutableStateOf(false) }
             PhotoEditScreen(
                 viewModel = photoViewModel,
                 onNext = {
                     val size = photoViewModel.state.value.resolvedSize
-                    scope.launch {
-                        val uri = photoViewModel.produceEditedImage()
-                        if (uri != null && size != null) {
-                            taskViewModel.addPhotoEntry(uri, size.widthMm, size.heightMm)
+                    if (!adding) {
+                        adding = true
+                        scope.launch {
+                            try {
+                                val uri = photoViewModel.produceEditedImage()
+                                val added = uri != null && size != null &&
+                                    taskViewModel.addPhotoEntry(uri, size.widthMm, size.heightMm)
+                                if (added) {
+                                    photoViewModel.reset()
+                                    navController.popBackStack(Routes.TASK_DETAIL, inclusive = false)
+                                } else {
+                                    // Keep the photo and its edits, so it can be tried again.
+                                    Toast.makeText(
+                                        context,
+                                        "Couldn't add this photo to the set. Check your free space and try again.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            } finally {
+                                adding = false
+                            }
                         }
-                        photoViewModel.reset()
-                        navController.popBackStack(Routes.TASK_DETAIL, inclusive = false)
                     }
                 },
                 onBack = { navController.popBackStack() },

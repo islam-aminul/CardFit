@@ -23,7 +23,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryItem
 import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryKind
-import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryRetention
 import `in`.firm.consultancy.bayaan.cardfit.domain.history.filterHistory
 import `in`.firm.consultancy.bayaan.cardfit.ui.HistoryViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.SettingsViewModel
@@ -42,7 +41,8 @@ import kotlinx.coroutines.launch
 
 /**
  * History (Phase 15): documents and photos exported recently, kept on the phone so they can be
- * reopened, changed and exported again. Items unused for 30 days are deleted unless pinned.
+ * reopened, changed and exported again. Items unused for the chosen keep period are deleted unless
+ * pinned (About > History; automatic deletion can be turned off).
  * [onOpen] reopens an item in its flow and returns false if it can't (its images are missing).
  */
 @Composable
@@ -55,6 +55,8 @@ fun HistoryScreen(
 ) {
     val items by viewModel.items.collectAsStateWithLifecycle()
     val enabled by settingsViewModel.historyEnabled.collectAsStateWithLifecycle()
+    val retentionDays by viewModel.retentionDays.collectAsStateWithLifecycle()
+    val keepPeriod by settingsViewModel.keepPeriod.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf<HistoryKind?>(null) }
@@ -79,8 +81,13 @@ fun HistoryScreen(
 
         HelpText(
             "Documents and photos you've exported, kept privately on this phone so you can change them " +
-                "and export again. Anything you don't use for ${HistoryRetention.DAYS} days is deleted " +
-                "automatically, unless you pin it.",
+                "and export again. " +
+                if (retentionDays != null) {
+                    "Anything you don't use for ${keepPeriod.label} is deleted automatically, unless you " +
+                        "pin it. Change this in About."
+                } else {
+                    "Nothing is deleted automatically; change this in About."
+                },
         )
 
         BayaanTextField(
@@ -106,6 +113,7 @@ fun HistoryScreen(
                 thumbnailUri = viewModel.thumbnailUri(item),
                 nowMs = now,
                 showRetention = true,
+                retentionDays = retentionDays,
                 onClick = {
                     if (!opening) {
                         opening = true

@@ -1,5 +1,6 @@
 package `in`.firm.consultancy.bayaan.cardfit.data
 
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.KeepPeriod
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
 import `in`.firm.consultancy.bayaan.cardfit.domain.DimensionUnit
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoExportSettings
@@ -87,7 +88,9 @@ data class UserPrefs(
     val lastName: String = "",
     val searchableText: Boolean = false, // Phase 11: persisted searchable-PDF preference (default OFF — privacy by default)
     val unit: DimensionUnit = DimensionUnit.CM, // shared by every size input and dimension readout
-    val historyEnabled: Boolean = true, // Phase 15: keep exports in History (30-day auto-delete)
+    val historyEnabled: Boolean = true, // Phase 15: keep exports in History
+    val historyAutoDelete: Boolean = true, // delete History items unused for [historyKeepPeriod]
+    val historyKeepPeriod: KeepPeriod = KeepPeriod.DEFAULT,
 )
 
 interface Prefs {

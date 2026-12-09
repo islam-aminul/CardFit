@@ -1,5 +1,6 @@
 package `in`.firm.consultancy.bayaan.cardfit.ui
 
+import androidx.lifecycle.SavedStateHandle
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputFormat
@@ -14,7 +15,7 @@ import org.junit.Test
 
 class AppViewModelTest {
 
-    private fun vm() = AppViewModel()
+    private fun vm() = AppViewModel(SavedStateHandle())
 
     @Test
     fun initialState_isEmpty() {

@@ -41,7 +41,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryRetention
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.KeepPeriod
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.SelectableCard
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import `in`.firm.consultancy.bayaan.cardfit.ui.SettingsViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.bayaanSwitchColors
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,7 +80,24 @@ fun SettingsScreen(
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val historyEnabled by settingsViewModel.historyEnabled.collectAsStateWithLifecycle()
+    val autoDelete by settingsViewModel.autoDelete.collectAsStateWithLifecycle()
+    val keepPeriod by settingsViewModel.keepPeriod.collectAsStateWithLifecycle()
     var confirmHistoryOff by remember { mutableStateOf(false) }
+    // A retention change that would delete items now, waiting for the user to confirm.
+    var pendingRetention by remember { mutableStateOf<PendingRetention?>(null) }
+    val scope = rememberCoroutineScope()
+
+    /** Apply a deletion setting, asking first if it would delete anything straight away. */
+    fun changeRetention(newAutoDelete: Boolean, newPeriod: KeepPeriod) {
+        scope.launch {
+            val count = settingsViewModel.countDeletedBy(newAutoDelete, newPeriod)
+            if (count > 0) {
+                pendingRetention = PendingRetention(newAutoDelete, newPeriod, count)
+            } else {
+                settingsViewModel.setRetention(newAutoDelete, newPeriod)
+            }
+        }
+    }
     val context = LocalContext.current
     val versionName = remember {
         runCatching {
@@ -155,9 +176,11 @@ fun SettingsScreen(
                         PrivacyLine("No accounts, no tracking, no network access.")
                         PrivacyLine("Files are saved only where you choose.")
                         PrivacyLine(
-                            if (historyEnabled) {
+                            if (historyEnabled && autoDelete) {
                                 "History keeps your recent work on this phone; anything unused for " +
-                                    "${HistoryRetention.DAYS} days is deleted."
+                                    "${keepPeriod.label} is deleted."
+                            } else if (historyEnabled) {
+                                "History keeps your recent work on this phone until you delete it."
                             } else {
                                 "History is off: nothing is kept after you export."
                             },
@@ -191,6 +214,54 @@ fun SettingsScreen(
                             )
                         }
                         Switch(checked = historyEnabled, onCheckedChange = null, colors = bayaanSwitchColors())
+                    }
+                    if (historyEnabled) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .toggleable(
+                                    value = autoDelete,
+                                    role = Role.Switch,
+                                    onValueChange = { on -> changeRetention(on, keepPeriod) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Delete automatically", style = MaterialTheme.typography.bodyLarge, color = TextHeading)
+                                Text(
+                                    if (autoDelete) {
+                                        "Items you haven't used for ${keepPeriod.label} are deleted. Pinned items are kept."
+                                    } else {
+                                        "Items stay until you delete them."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                )
+                            }
+                            Switch(checked = autoDelete, onCheckedChange = null, colors = bayaanSwitchColors())
+                        }
+                        if (autoDelete) {
+                            Text(
+                                "Keep items for",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Ink,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KeepPeriod.entries.forEach { period ->
+                                    SelectableCard(
+                                        label = period.label,
+                                        selected = period == keepPeriod,
+                                        onClick = { if (period != keepPeriod) changeRetention(true, period) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -237,6 +308,26 @@ fun SettingsScreen(
             }
         }
     }
+    pendingRetention?.let { pending ->
+        ConfirmDialog(
+            title = if (pending.count == 1) "Delete 1 item now?" else "Delete ${pending.count} items now?",
+            text = (
+                if (pending.count == 1) {
+                    "1 item hasn't been used for ${pending.period.label}, so it's deleted straight away."
+                } else {
+                    "${pending.count} items haven't been used for ${pending.period.label}, so they're " +
+                        "deleted straight away."
+                }
+                ) + " Pinned items are kept. Files you exported stay in Downloads.",
+            confirm = "Delete",
+            onConfirm = {
+                settingsViewModel.setRetention(pending.autoDelete, pending.period)
+                onHistoryCleared()
+                pendingRetention = null
+            },
+            onDismiss = { pendingRetention = null },
+        )
+    }
     if (confirmHistoryOff) {
         HistoryOffDialog(
             onConfirm = {
@@ -248,6 +339,9 @@ fun SettingsScreen(
         )
     }
 }
+
+/** A History deletion setting that would delete [count] items as soon as it is saved. */
+private data class PendingRetention(val autoDelete: Boolean, val period: KeepPeriod, val count: Int)
 
 /** Shown before turning History off, because doing so deletes everything it holds. */
 @Composable

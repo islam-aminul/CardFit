@@ -208,6 +208,7 @@ internal fun composePageBitmap(
     dpi: Int,
     paint: Paint,
     cornerRadiusMm: Double = 0.0,
+    cropMarks: Boolean = false,
 ): Bitmap {
     val wPx = Units.mmToPixels(layout.pageWidthMm, dpi).coerceAtLeast(1)
     val hPx = Units.mmToPixels(layout.pageHeightMm, dpi).coerceAtLeast(1)
@@ -225,8 +226,37 @@ internal fun composePageBitmap(
         )
         canvas.drawBitmap(src, centerCropSrcRect(src, dst.width(), dst.height()), dst, paint)
         drawRoundedCardCorners(canvas, dst, cornerPx)
+        if (cropMarks) drawCropMarks(canvas, dst, unitsPerPt = dpi / 72f)
     }
     return bmp
+}
+
+/**
+ * Print crop marks: thin (0.3 pt) corner ticks placed just outside each corner of [rect], so the
+ * printed card or receipt can be cut out accurately. [unitsPerPt] converts points to the canvas's
+ * units: 1 for a PDF canvas (points), dpi / 72 for a bitmap (pixels).
+ */
+internal fun drawCropMarks(canvas: Canvas, rect: RectF, unitsPerPt: Float = 1f) {
+    val mark = Paint().apply {
+        color = Color.BLACK
+        style = Paint.Style.STROKE
+        strokeWidth = 0.3f * unitsPerPt
+        isAntiAlias = true
+    }
+    val len = 6f * unitsPerPt
+    val gap = 2f * unitsPerPt
+    // Top-left
+    canvas.drawLine(rect.left - gap - len, rect.top, rect.left - gap, rect.top, mark)
+    canvas.drawLine(rect.left, rect.top - gap - len, rect.left, rect.top - gap, mark)
+    // Top-right
+    canvas.drawLine(rect.right + gap, rect.top, rect.right + gap + len, rect.top, mark)
+    canvas.drawLine(rect.right, rect.top - gap - len, rect.right, rect.top - gap, mark)
+    // Bottom-left
+    canvas.drawLine(rect.left - gap - len, rect.bottom, rect.left - gap, rect.bottom, mark)
+    canvas.drawLine(rect.left, rect.bottom + gap, rect.left, rect.bottom + gap + len, mark)
+    // Bottom-right
+    canvas.drawLine(rect.right + gap, rect.bottom, rect.right + gap + len, rect.bottom, mark)
+    canvas.drawLine(rect.right, rect.bottom + gap, rect.right, rect.bottom + gap + len, mark)
 }
 
 /**

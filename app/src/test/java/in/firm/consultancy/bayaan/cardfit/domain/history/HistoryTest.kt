@@ -152,6 +152,43 @@ class HistoryTest {
         assertNull(HistoryRetention.daysLeft(photo, now))
     }
 
+    @Test
+    fun keepPeriodControlsWhenItemsExpire() {
+        val used100DaysAgo = card.copy(lastUsedAt = now - 100 * day)
+        assertTrue(HistoryRetention.isExpired(used100DaysAgo, now, KeepPeriod.THREE_MONTHS.days))
+        assertFalse(HistoryRetention.isExpired(used100DaysAgo, now, KeepPeriod.SIX_MONTHS.days))
+        assertEquals(80, HistoryRetention.daysLeft(used100DaysAgo, now, KeepPeriod.SIX_MONTHS.days))
+        assertEquals(listOf(30, 90, 180, 365, 730), KeepPeriod.entries.map { it.days })
+    }
+
+    @Test
+    fun nothingExpiresWhenAutoDeleteIsOff() {
+        val days = HistoryRetention.days(autoDelete = false, period = KeepPeriod.ONE_MONTH)
+        assertNull(days)
+        val ancient = card.copy(lastUsedAt = now - 5000 * day)
+        assertFalse(HistoryRetention.isExpired(ancient, now, days))
+        assertTrue(HistoryRetention.expired(listOf(ancient, photo, receipt), now, days).isEmpty())
+        assertNull(HistoryRetention.daysLeft(ancient, now, days))
+        assertEquals(180, HistoryRetention.days(autoDelete = true, period = KeepPeriod.SIX_MONTHS))
+    }
+
+    @Test
+    fun keepPeriodReadsBackByNameWithSafeFallback() {
+        assertEquals(KeepPeriod.ONE_YEAR, KeepPeriod.fromName("ONE_YEAR"))
+        assertEquals(KeepPeriod.ONE_MONTH, KeepPeriod.fromName(null))
+        assertEquals(KeepPeriod.ONE_MONTH, KeepPeriod.fromName("FOREVER_AND_EVER"))
+    }
+
+    @Test
+    fun deletionLabelSwitchesToMonthsForLongPeriods() {
+        assertEquals("deleted within a day", HistoryRetention.deletionLabel(0))
+        assertEquals("deleted within a day", HistoryRetention.deletionLabel(1))
+        assertEquals("deleted in 12 days", HistoryRetention.deletionLabel(12))
+        assertEquals("deleted in 59 days", HistoryRetention.deletionLabel(59))
+        assertEquals("deleted in 2 months", HistoryRetention.deletionLabel(60))
+        assertEquals("deleted in 12 months", HistoryRetention.deletionLabel(365))
+    }
+
     // --- listing and search ---
 
     @Test

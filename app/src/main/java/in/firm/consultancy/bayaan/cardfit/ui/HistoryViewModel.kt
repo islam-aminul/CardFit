@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
 import `in`.firm.consultancy.bayaan.cardfit.data.history.AndroidHistoryStore
 import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryItem
+import `in`.firm.consultancy.bayaan.cardfit.domain.history.HistoryRetention
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,11 +28,16 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
         .map { it.historyEnabled }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    /** The keep period in days, or null when automatic deletion is off (About > History). */
+    val retentionDays: StateFlow<Int?> = AndroidPrefs(application).prefs
+        .map { HistoryRetention.days(it.historyAutoDelete, it.historyKeepPeriod) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryRetention.DAYS)
+
     private val _items = MutableStateFlow<List<HistoryItem>>(emptyList())
     /** Every item, most recently used first. */
     val items: StateFlow<List<HistoryItem>> = _items.asStateFlow()
 
-    /** Reload from disk; also deletes anything that has passed its 30 days. */
+    /** Reload from disk; also deletes anything that has passed its keep period. */
     fun refresh() {
         viewModelScope.launch {
             store.purgeExpired()
@@ -50,7 +56,7 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
     fun clear() = change { store.clear() }
 
     /**
-     * Get an item ready to reopen: check its images are all there and restart its 30 days. Returns the
+     * Get an item ready to reopen: check its images are all there and restart its keep period. Returns the
      * updated item, or null if it can't be reopened (the caller says so and offers to delete it).
      */
     suspend fun prepareToOpen(item: HistoryItem): HistoryItem? {

@@ -51,6 +51,7 @@ import `in`.firm.consultancy.bayaan.cardfit.data.photo.NoBackgroundSegmenter
 import `in`.firm.consultancy.bayaan.cardfit.data.scanner.MlKitDocumentScanner
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams
 import `in`.firm.consultancy.bayaan.cardfit.ui.AppViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.SwitchRow
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.GhostButton
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.HelpText
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.PrimaryButton
@@ -203,14 +204,7 @@ fun DocumentEditScreen(
             Text("Retake (adjust corners / crop)")
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Auto-enhance (clean)", style = MaterialTheme.typography.bodyLarge, color = Ink)
-            Switch(checked = autoEnhance, onCheckedChange = { autoEnhance = it }, colors = bayaanSwitchColors())
-        }
+        SwitchRow("Auto-enhance (clean)", autoEnhance, { autoEnhance = it })
 
         SectionLabel("Filters")
         AdjustRow("Brightness", brightness) { brightness = it }

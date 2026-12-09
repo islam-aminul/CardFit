@@ -2,6 +2,7 @@ package `in`.firm.consultancy.bayaan.cardfit.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidExportSettingsStore
 import `in`.firm.consultancy.bayaan.cardfit.data.AndroidFileSaver
@@ -45,7 +46,11 @@ sealed interface TaskExportState {
  * the individual/combined exports. All state is persisted via [AndroidTaskStore] so tasks survive
  * restarts; deleting a task removes its image files.
  */
-class TaskViewModel(application: Application) : AndroidViewModel(application) {
+class TaskViewModel(
+    application: Application,
+    // Keeps the open set's id across process death, so its screen reopens on the same set.
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
 
     private val store = AndroidTaskStore(application)
     private val exportSettings: ExportSettingsStore = AndroidExportSettingsStore(application)
@@ -55,7 +60,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val _tasks = MutableStateFlow<List<Task>>(emptyList())
     val tasks: StateFlow<List<Task>> = _tasks.asStateFlow()
 
-    private val _currentTaskId = MutableStateFlow<String?>(null)
+    private val _currentTaskId = MutableStateFlow(savedState.get<String>(KEY_CURRENT_TASK))
     val currentTaskId: StateFlow<String?> = _currentTaskId.asStateFlow()
 
     private val _exportState = MutableStateFlow<TaskExportState>(TaskExportState.Idle)
@@ -74,7 +79,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { _tasks.value = store.loadAll() }
     }
 
-    fun openTask(id: String) { _currentTaskId.value = id }
+    fun openTask(id: String) = setCurrent(id)
+
+    private fun setCurrent(id: String?) {
+        _currentTaskId.value = id
+        savedState[KEY_CURRENT_TASK] = id
+    }
 
     /** File URI of an entry's front image (for thumbnails), or null if it has no image yet. */
     fun entryThumbUri(entry: DocumentEntry): String? {
@@ -87,9 +97,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun createTask(name: String, onCreated: (String) -> Unit) {
         val task = Task(id = UUID.randomUUID().toString(), name = name.trim(), createdAt = System.currentTimeMillis())
         viewModelScope.launch {
-            store.save(task)
+            try {
+                store.save(task)
+            } catch (e: IOException) {
+                _exportState.value = TaskExportState.Failed(SAVE_FAILED)
+                return@launch
+            }
             _tasks.value = listOf(task) + _tasks.value
-            _currentTaskId.value = task.id
+            setCurrent(task.id)
             onCreated(task.id)
         }
     }
@@ -101,7 +116,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTask(id: String) {
         viewModelScope.launch {
             store.delete(id)
-            if (_currentTaskId.value == id) _currentTaskId.value = null
+            if (_currentTaskId.value == id) setCurrent(null)
             _tasks.value = _tasks.value.filterNot { it.id == id }
         }
     }
@@ -172,23 +187,37 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         ""
     }
 
-    /** Add an edited Phase 13 photo to the current task at the given physical size. */
-    suspend fun addPhotoEntry(editedUri: String, widthMm: Double, heightMm: Double) {
-        val task = current() ?: return
+    /**
+     * Add an edited Phase 13 photo to the current task at the given physical size. Returns false,
+     * leaving the task unchanged, if it couldn't be read or saved (the caller keeps the photo).
+     */
+    suspend fun addPhotoEntry(editedUri: String, widthMm: Double, heightMm: Double): Boolean {
+        val task = current() ?: return false
         val entryId = shortId()
         val name = "$entryId-photo.jpg"
-        val dims = store.importImage(task.id, editedUri, name) ?: return
-        val entry = DocumentEntry(
-            id = entryId,
-            personName = "",
-            kind = EntryKind.PHOTO,
-            frontImage = name,
-            frontWidthPx = dims.first,
-            frontHeightPx = dims.second,
-            photoWidthMm = widthMm,
-            photoHeightMm = heightMm,
-        )
-        persist(task.withEntry(entry))
+        var added = false
+        try {
+            val dims = store.importImage(task.id, editedUri, name) ?: return false
+            val entry = DocumentEntry(
+                id = entryId,
+                personName = "",
+                kind = EntryKind.PHOTO,
+                frontImage = name,
+                frontWidthPx = dims.first,
+                frontHeightPx = dims.second,
+                photoWidthMm = widthMm,
+                photoHeightMm = heightMm,
+            )
+            val updated = (_tasks.value.find { it.id == task.id } ?: return false).withEntry(entry)
+            store.save(updated)
+            _tasks.value = _tasks.value.map { if (it.id == updated.id) updated else it }
+            added = true
+        } catch (e: IOException) {
+            // No free space or an unreadable photo: reported by the false result.
+        } finally {
+            if (!added) withContext(NonCancellable) { store.deleteImages(task.id, listOf(name)) }
+        }
+        return added
     }
 
     fun renameEntry(entryId: String, name: String) =
@@ -200,9 +229,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteEntry(entryId: String) {
         val task = current() ?: return
         val entry = task.documents.find { it.id == entryId } ?: return
+        val updated = task.copy(documents = task.documents.filterNot { it.id == entryId })
+        _tasks.value = _tasks.value.map { if (it.id == updated.id) updated else it }
         viewModelScope.launch {
-            store.deleteImages(task.id, entry.imageFiles())
-            persist(task.copy(documents = task.documents.filterNot { it.id == entryId }))
+            // Saved first: if the save fails, the entry's images are still there for the old task.json.
+            if (save(updated)) store.deleteImages(task.id, entry.imageFiles())
         }
     }
 
@@ -270,7 +301,16 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     /** Replace the task in memory and persist it to disk. */
     private fun persist(task: Task) {
         _tasks.value = _tasks.value.map { if (it.id == task.id) task else it }
-        viewModelScope.launch { store.save(task) }
+        viewModelScope.launch { save(task) }
+    }
+
+    /** Save [task]; on failure say so on the set's screen (the previous file is kept). */
+    private suspend fun save(task: Task): Boolean = try {
+        store.save(task)
+        true
+    } catch (e: IOException) {
+        _exportState.value = TaskExportState.Failed(SAVE_FAILED)
+        false
     }
 
     override fun onCleared() {
@@ -290,6 +330,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun shortId(): String = UUID.randomUUID().toString().take(8)
+
+    private companion object {
+        const val KEY_CURRENT_TASK = "current_task_id"
+        const val SAVE_FAILED = "Couldn't save the set. Check your free space and try again."
+    }
 }
 
 private fun Task.withEntry(entry: DocumentEntry): Task = copy(documents = documents + entry)

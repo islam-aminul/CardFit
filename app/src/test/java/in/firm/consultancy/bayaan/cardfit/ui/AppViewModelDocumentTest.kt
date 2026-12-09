@@ -1,5 +1,6 @@
 package `in`.firm.consultancy.bayaan.cardfit.ui
 
+import androidx.lifecycle.SavedStateHandle
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.CardType
@@ -14,8 +15,27 @@ import org.junit.Test
 
 class AppViewModelDocumentTest {
 
-    private fun vm() = AppViewModel()
+    private fun vm() = AppViewModel(SavedStateHandle())
     private fun page(uri: String, w: Int = 800, h: Int = 1200) = DocumentPage(ScannedSide(uri, w, h))
+
+    /** What [SavedDraft] keeps across process death: a document in progress must read back unchanged. */
+    @Test
+    fun documentDraft_survivesJsonRoundTrip() {
+        val vm = vm()
+        vm.selectCardType(CardType.RECEIPT)
+        vm.addDocumentPage(page("file:///data/scans/p1.jpg"))
+        vm.addDocumentPage(page("file:///data/scans/p2.jpg").copy(edit = PhotoEditParams(rotationDegrees = 90)))
+        vm.setPageWidthMm(0, 80.0)
+        vm.toggleMode(OutputMode.UPLOAD)
+        vm.setMaxFileSizeKb(300)
+        vm.setSearchableText(true)
+        vm.setName("Riya Sen")
+        vm.setHistoryId("h-1")
+        val state = vm.state.value
+        val json = kotlinx.serialization.json.Json { encodeDefaults = false }
+        val restored = json.decodeFromString(AppState.serializer(), json.encodeToString(AppState.serializer(), state))
+        assertEquals(state, restored)
+    }
 
     @Test
     fun addDocumentPage_appendsInOrder() {

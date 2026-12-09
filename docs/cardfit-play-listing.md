@@ -44,6 +44,10 @@ TASKS
 • Group several people's documents and photos into one named application set, saved on your device.
 • Reorder, rename, set per-item upload limits, and export each item separately or as one combined multi-page PDF.
 
+HISTORY
+• Documents and photos you export stay privately on your phone, so you can reopen one, change it and export again without scanning it again.
+• Search, pin and delete items. Choose how long they're kept, from 1 month to 2 years, keep them until you delete them, or turn History off.
+
 PRIVACY BY DESIGN
 • Fully offline — the app does not request internet access.
 • No data collection, no analytics, no ads.
@@ -52,6 +56,17 @@ PRIVACY BY DESIGN
 Supported identity cards include PAN, Aadhaar (PVC card) and voter ID cards, as well as admit cards, custom sizes and free sizing.
 
 CardFit is an independent utility. It is not affiliated with, endorsed by, or connected to the Government of India, the Election Commission of India, UIDAI, the Income Tax Department, or any other authority. All card artwork in the app is generic and illustrative.
+```
+
+## 3a. What's new in 1.1 (release notes, max 500 characters) — paste as-is
+
+```
+• History: reopen recent documents and photos, change them and export again without scanning again. Choose how long they're kept, or turn it off.
+• Multi-page documents now preview exactly as they'll be exported.
+• Upload size limits are met reliably, and scans keep their full sharpness.
+• Searchable text and crop marks now work for documents and receipts.
+• Your work is kept if Android closes the app in the background.
+• Fixes for application sets and document page sizes.
 ```
 
 ## 4. Categorisation

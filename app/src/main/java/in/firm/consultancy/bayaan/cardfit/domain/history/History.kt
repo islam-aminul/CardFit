@@ -112,22 +112,56 @@ object HistoryJson {
     fun decode(json: String): HistoryItem = format.decodeFromString(HistoryItem.serializer(), json)
 }
 
-/** Items unused for [DAYS] days are deleted, unless pinned. */
+/**
+ * How long History keeps an item after it was last used, when automatic deletion is on (About >
+ * History). [days] are calendar-free whole days: a month counts as 30.
+ */
+enum class KeepPeriod(val days: Int, val label: String) {
+    ONE_MONTH(30, "1 month"),
+    THREE_MONTHS(90, "3 months"),
+    SIX_MONTHS(180, "6 months"),
+    ONE_YEAR(365, "1 year"),
+    TWO_YEARS(730, "2 years"),
+    ;
+
+    companion object {
+        val DEFAULT: KeepPeriod = ONE_MONTH
+
+        /** Stored by name; an unknown or renamed value falls back to [DEFAULT]. */
+        fun fromName(name: String?): KeepPeriod = entries.firstOrNull { it.name == name } ?: DEFAULT
+    }
+}
+
+/**
+ * Items unused for `days` days are deleted, unless pinned. `days` null means automatic deletion is
+ * off: nothing expires.
+ */
 object HistoryRetention {
-    const val DAYS: Int = 30
+    /** The default keep period, in days. */
+    val DAYS: Int = KeepPeriod.DEFAULT.days
     private const val DAY_MS: Long = 24L * 60 * 60 * 1000
 
-    fun isExpired(item: HistoryItem, nowMs: Long, days: Int = DAYS): Boolean =
-        !item.pinned && nowMs - item.lastUsedAt >= days * DAY_MS
+    /** The keep period in days, or null when automatic deletion is off. */
+    fun days(autoDelete: Boolean, period: KeepPeriod): Int? = if (autoDelete) period.days else null
 
-    fun expired(items: List<HistoryItem>, nowMs: Long, days: Int = DAYS): List<HistoryItem> =
+    fun isExpired(item: HistoryItem, nowMs: Long, days: Int? = DAYS): Boolean =
+        days != null && !item.pinned && nowMs - item.lastUsedAt >= days * DAY_MS
+
+    fun expired(items: List<HistoryItem>, nowMs: Long, days: Int? = DAYS): List<HistoryItem> =
         items.filter { isExpired(it, nowMs, days) }
 
-    /** Whole days left before [item] is deleted (0 = due now); null when it is pinned. */
-    fun daysLeft(item: HistoryItem, nowMs: Long, days: Int = DAYS): Int? {
-        if (item.pinned) return null
+    /** Whole days left before [item] is deleted (0 = due now); null when it is pinned or never deleted. */
+    fun daysLeft(item: HistoryItem, nowMs: Long, days: Int? = DAYS): Int? {
+        if (item.pinned || days == null) return null
         val leftMs = item.lastUsedAt + days * DAY_MS - nowMs
         return if (leftMs <= 0) 0 else ((leftMs + DAY_MS - 1) / DAY_MS).toInt()
+    }
+
+    /** "deleted within a day", "deleted in 12 days" or, from two months on, "deleted in 5 months". */
+    fun deletionLabel(daysLeft: Int): String = when {
+        daysLeft <= 1 -> "deleted within a day"
+        daysLeft < 60 -> "deleted in $daysLeft days"
+        else -> "deleted in ${daysLeft / 30} months"
     }
 }
 

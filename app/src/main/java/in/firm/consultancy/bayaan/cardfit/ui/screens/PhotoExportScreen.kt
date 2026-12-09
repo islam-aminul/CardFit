@@ -57,6 +57,7 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.model.OutputMode
 import `in`.firm.consultancy.bayaan.cardfit.ui.PhotoExportState
 import `in`.firm.consultancy.bayaan.cardfit.ui.PhotoViewModel
 import `in`.firm.consultancy.bayaan.cardfit.ui.SettingsViewModel
+import `in`.firm.consultancy.bayaan.cardfit.ui.components.SwitchRow
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.BayaanTextField
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.GhostButton
 import `in`.firm.consultancy.bayaan.cardfit.ui.components.HelpText
@@ -161,7 +162,14 @@ fun PhotoExportScreen(
         title = "Export photo",
         scrollState = scrollState,
         bottomBar = {
+            // Export stays in reach without scrolling past the options, like Next on the other steps.
+            // It always writes to Downloads; open/print/share then act on the real saved file.
             ScaffoldBottomBar {
+                PrimaryButton(
+                    onClick = ::onSaveClick,
+                    enabled = canExport,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Export") }
                 GhostButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back") }
             }
         },
@@ -277,26 +285,12 @@ fun PhotoExportScreen(
                 perPage = perPage,
                 onChange = viewModel::setRequestedCopies,
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Cut marks", style = MaterialTheme.typography.bodyLarge, color = Ink)
-                Switch(checked = state.cutMarks, onCheckedChange = viewModel::setCutMarks, colors = bayaanSwitchColors())
-            }
+            SwitchRow("Cut marks", state.cutMarks, viewModel::setCutMarks)
             CopiesNotice(copies)
         }
 
         HorizontalDivider()
 
-        // One primary action. Export always writes to Downloads; open/print/share then act on the
-        // real saved file from the result sheet.
-        PrimaryButton(
-            onClick = ::onSaveClick,
-            enabled = canExport,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Export") }
         if (state.modes.isNotEmpty()) {
             val count = if (state.modes.size == 1) "1 file" else "${state.modes.size} files"
             HelpText("$count → Downloads/CardFit")

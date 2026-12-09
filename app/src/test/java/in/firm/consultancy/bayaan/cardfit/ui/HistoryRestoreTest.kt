@@ -1,5 +1,6 @@
 package `in`.firm.consultancy.bayaan.cardfit.ui
 
+import androidx.lifecycle.SavedStateHandle
 import `in`.firm.consultancy.bayaan.cardfit.domain.CardExportSettings
 import `in`.firm.consultancy.bayaan.cardfit.domain.CropFraction
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams
@@ -39,7 +40,7 @@ class HistoryRestoreTest {
 
     @Test
     fun documentReopensWithItsSettingsNameAndHistoryId() {
-        val vm = AppViewModel()
+        val vm = AppViewModel(SavedStateHandle())
         vm.selectCardType(CardType.AADHAAR) // something else was in progress
         vm.setName("Someone else")
         vm.restoreFromHistory(card, settings, "Riya Sen", "item-1")
@@ -62,7 +63,7 @@ class HistoryRestoreTest {
     /** Configure applies the type's remembered settings on entry; that must not undo a reopen. */
     @Test
     fun configureDoesNotOverwriteAReopenedDocument() {
-        val vm = AppViewModel()
+        val vm = AppViewModel(SavedStateHandle())
         vm.restoreFromHistory(card, settings, "Riya", "item-1")
         vm.applyPersistedSettings(CardType.PAN, CardExportSettings(modes = setOf(OutputMode.PRINT), papers = setOf(PaperSize.A5)))
         assertEquals(setOf(OutputMode.UPLOAD), vm.state.value.selectedModes)
@@ -73,7 +74,7 @@ class HistoryRestoreTest {
     fun multiPageDocumentStillExportsAsOnePdf() {
         val pages = listOf(DocumentPage(ScannedSide("p1")), DocumentPage(ScannedSide("p2")))
         val doc = ScanSession(CardType.FULL_PAGE_DOCUMENT, pages[0].side, null, documentPages = pages)
-        val vm = AppViewModel()
+        val vm = AppViewModel(SavedStateHandle())
         vm.restoreFromHistory(doc, settings.copy(pageOrientation = PageOrientation.LANDSCAPE), "", "item-2")
         assertEquals(setOf(OutputFormat.PDF), vm.state.value.selectedFormats)
         assertEquals(PageOrientation.LANDSCAPE, vm.state.value.pageOrientation)
@@ -81,7 +82,7 @@ class HistoryRestoreTest {
 
     @Test
     fun startingAfreshForgetsTheHistoryItem() {
-        val vm = AppViewModel()
+        val vm = AppViewModel(SavedStateHandle())
         vm.restoreFromHistory(card, settings, "Riya", "item-1")
         vm.reset()
         assertNull(vm.state.value.historyId)

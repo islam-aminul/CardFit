@@ -40,8 +40,8 @@ private fun fillsThumbnail(item: HistoryItem): Boolean =
 
 /**
  * One History item: thumbnail, name (or its type when unnamed), and when it was last used. With
- * [showRetention] it also says how long until it is deleted, or that it is pinned. [actions] adds a
- * row of buttons under the summary.
+ * [showRetention] it also says how long until it is deleted ([retentionDays] null = never), or that it
+ * is pinned. [actions] adds a row of buttons under the summary.
  */
 @Composable
 fun HistoryRow(
@@ -51,6 +51,7 @@ fun HistoryRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showRetention: Boolean = false,
+    retentionDays: Int? = HistoryRetention.DAYS,
     actions: (@Composable () -> Unit)? = null,
 ) {
     val title = item.name.ifBlank { item.typeLabel }
@@ -58,14 +59,11 @@ fun HistoryRow(
         if (item.name.isNotBlank()) add(item.typeLabel)
         add(lastUsedLabel(item.lastUsedAt, nowMs, TimeZone.getDefault()))
         if (showRetention) {
-            val left = HistoryRetention.daysLeft(item, nowMs)
-            add(
-                when (left) {
-                    null -> "pinned"
-                    0, 1 -> "deleted within a day"
-                    else -> "deleted in $left days"
-                },
-            )
+            when {
+                item.pinned -> add("pinned")
+                retentionDays != null ->
+                    HistoryRetention.daysLeft(item, nowMs, retentionDays)?.let { add(HistoryRetention.deletionLabel(it)) }
+            }
         }
     }.joinToString(" · ")
 

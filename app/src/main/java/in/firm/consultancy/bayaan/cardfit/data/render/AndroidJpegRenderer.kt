@@ -39,7 +39,7 @@ class AndroidJpegRenderer(private val context: Context) : JpegRenderer {
                 val cornerMm = if (config.roundCorners) Units.ID1_CORNER_RADIUS_MM else 0.0
                 if (capBytes == null) {
                     // No size cap (print, or upload without a cap): single high-quality pass.
-                    val page = composePageBitmap(layout, sides, config.dpi, paint, cornerMm)
+                    val page = composePageBitmap(layout, sides, config.dpi, paint, cornerMm, config.cropMarks)
                     try {
                         val bytes = jpegBytes(page, PRINT_JPEG_QUALITY)
                         RenderedOutput(writeJpegDpi(context, bytes, config.dpi))
@@ -69,7 +69,7 @@ class AndroidJpegRenderer(private val context: Context) : JpegRenderer {
         fun pageAt(dpi: Int): Bitmap {
             if (dpi != cachedDpi || cached == null) {
                 cached?.recycle()
-                cached = composePageBitmap(layout, sides, dpi, paint, cornerMm)
+                cached = composePageBitmap(layout, sides, dpi, paint, cornerMm, config.cropMarks)
                 cachedDpi = dpi
             }
             return cached!!

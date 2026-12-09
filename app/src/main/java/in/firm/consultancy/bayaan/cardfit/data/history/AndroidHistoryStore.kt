@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.net.toUri
 import androidx.core.util.AtomicFile
+import `in`.firm.consultancy.bayaan.cardfit.data.AndroidPrefs
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.AndroidPhotoProcessor
 import `in`.firm.consultancy.bayaan.cardfit.data.photo.NoBackgroundSegmenter
 import `in`.firm.consultancy.bayaan.cardfit.data.render.decodeSampledBitmap
@@ -25,6 +26,7 @@ import `in`.firm.consultancy.bayaan.cardfit.domain.history.recentFirst
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScanSession
 import `in`.firm.consultancy.bayaan.cardfit.domain.model.ScannedSide
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,6 +48,7 @@ class AndroidHistoryStore private constructor(private val context: Context) {
     private val root: File get() = File(context.filesDir, HISTORY_DIR)
     private val lock = Mutex()
     private val processor = AndroidPhotoProcessor(context, NoBackgroundSegmenter)
+    private val prefs = AndroidPrefs(context)
 
     fun imageUri(id: String, file: String): String = File(itemDir(id), file).toUri().toString()
 
@@ -115,7 +118,7 @@ class AndroidHistoryStore private constructor(private val context: Context) {
         save(dir, (existing ?: newItem(id, HistoryKind.PHOTO, nowMs)).exported(name, thumb, nowMs).copy(photo = record))
     }
 
-    /** Mark an item as used now (it was reopened), restarting its 30 days. */
+    /** Mark an item as used now (it was reopened), restarting its keep period. */
     suspend fun touch(id: String, nowMs: Long = System.currentTimeMillis()): HistoryItem? = update(id) { it.copy(lastUsedAt = nowMs) }
 
     suspend fun setPinned(id: String, pinned: Boolean): HistoryItem? = update(id) { it.copy(pinned = pinned) }
@@ -124,12 +127,27 @@ class AndroidHistoryStore private constructor(private val context: Context) {
 
     suspend fun clear() = io { root.deleteRecursively(); Unit }
 
-    /** Delete items unused for 30 days (pinned ones are kept). Returns how many were deleted. */
-    suspend fun purgeExpired(nowMs: Long = System.currentTimeMillis()): Int = io {
-        val expired = HistoryRetention.expired(readAll(), nowMs)
-        expired.forEach { itemDir(it.id).deleteRecursively() }
-        expired.size
+    /** The keep period in days from About > History, or null when automatic deletion is off. */
+    suspend fun retentionDays(): Int? = prefs.prefs.first().let {
+        HistoryRetention.days(it.historyAutoDelete, it.historyKeepPeriod)
     }
+
+    /**
+     * Delete items unused for the chosen keep period (pinned ones are kept); nothing when automatic
+     * deletion is off. Returns how many were deleted.
+     */
+    suspend fun purgeExpired(nowMs: Long = System.currentTimeMillis()): Int {
+        val days = retentionDays() ?: return 0
+        return io {
+            val expired = HistoryRetention.expired(readAll(), nowMs, days)
+            expired.forEach { itemDir(it.id).deleteRecursively() }
+            expired.size
+        }
+    }
+
+    /** How many items a keep period of [days] would delete now (to warn before shortening it). */
+    suspend fun countExpired(days: Int?, nowMs: Long = System.currentTimeMillis()): Int =
+        io { HistoryRetention.expired(readAll(), nowMs, days).size }
 
     // ---- internals (call only while holding the lock) ----
 

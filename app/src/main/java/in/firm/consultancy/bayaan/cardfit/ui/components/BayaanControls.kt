@@ -22,7 +22,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -246,6 +250,32 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun HelpText(text: String, modifier: Modifier = Modifier) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = TextMuted, modifier = modifier)
+}
+
+/**
+ * A label and a Bayaan switch in one row. The whole row toggles (and reads as one switch to screen
+ * readers), so tapping the label works too, not just the small switch.
+ */
+@Composable
+fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    labelStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = labelStyle, color = if (enabled) Ink else TextMuted, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = bayaanSwitchColors())
+    }
 }
 
 /** Bayaan switch (.bv-switch): teal-500 track when on, midnight-200 when off, white thumb, no ring. */

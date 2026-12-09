@@ -6,7 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
@@ -84,7 +87,8 @@ fun PreviewScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val previewBytes by exportViewModel.previewBytes.collectAsStateWithLifecycle()
+    val previewPages by exportViewModel.previewPages.collectAsStateWithLifecycle()
+    val previewDone by exportViewModel.previewDone.collectAsStateWithLifecycle()
     val previewFailed by exportViewModel.previewFailed.collectAsStateWithLifecycle()
     val uiState by exportViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -106,6 +110,8 @@ fun PreviewScreen(
         state.selectedPapers,
         state.selectedFormats,
         state.grayscale,
+        state.cropMarks,
+        state.roundCorners,
         state.maxFileSizeKb,
         state.sizeOverride,
         state.pageOrientation,
@@ -175,7 +181,14 @@ fun PreviewScreen(
         title = "Preview & export",
         scrollState = scrollState,
         bottomBar = {
+            // Export stays in reach without scrolling past the pages, like Next on the other steps.
+            // It always writes to Downloads; opening, printing and sharing then act on the saved file.
             ScaffoldBottomBar {
+                PrimaryButton(
+                    onClick = ::onSaveClick,
+                    enabled = configs.isNotEmpty() && uiState !is ExportUiState.Working && session != null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Export") }
                 GhostButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back") }
             }
         },
@@ -185,57 +198,44 @@ fun PreviewScreen(
             return@ScreenScaffold
         }
 
-        val documentPages = session.documentPages
-        if (documentPages.size > 1) {
-            // Multiple pages: show only the page thumbnails with a count (no large preview).
-            SectionLabel("${documentPages.size} pages")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        // The pages exactly as they'll be exported: each document page laid out on its paper, or the
+        // card page. Several pages scroll sideways, and appear as they finish rendering.
+        val pageCount = session.documentPages.size.coerceAtLeast(1)
+        if (pageCount > 1) SectionLabel("$pageCount pages")
+        when {
+            previewPages.isNotEmpty() && pageCount == 1 -> PreviewSheet(
+                bytes = previewPages.first(),
+                description = "Output preview",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            previewPages.isNotEmpty() -> Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                documentPages.forEach { page ->
-                    androidx.compose.foundation.layout.Box(
-                        modifier = Modifier
-                            .size(width = 72.dp, height = 100.dp)
-                            .clip(RoundedCornerShape(6.dp)),
-                    ) {
-                        AsyncImage(
-                            model = page.side.imageUri,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(100.dp)
-                                .rotate(page.edit.rotationDegrees.toFloat()),
+                previewPages.forEachIndexed { i, bytes ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        PreviewSheet(
+                            bytes = bytes,
+                            description = "Page ${i + 1} of $pageCount",
+                            modifier = Modifier.width(220.dp),
                         )
+                        HelpText("Page ${i + 1} of $pageCount")
                     }
                 }
-            }
-        } else {
-            // Single page or card: show the large rendered preview inside a bordered "sheet" card.
-            val bytes = previewBytes
-            when {
-                bytes != null -> BayaanCard(
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    AsyncImage(
-                        model = bytes,
-                        contentDescription = "Output preview",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(280.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
+                if (!previewDone) {
+                    Box(
+                        modifier = Modifier.size(width = 120.dp, height = 280.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator() }
                 }
-                previewFailed -> Text(
-                    "Couldn't render a preview from this scan. Try re-scanning the card.",
-                    color = MaterialTheme.colorScheme.error,
-                )
-                else -> Text("Generating preview…")
             }
+            previewFailed -> Text(
+                "Couldn't render a preview from this scan. Try scanning it again.",
+                color = MaterialTheme.colorScheme.error,
+            )
+            else -> Text("Generating preview…")
         }
 
         // Full document: choose the page orientation; the preview above re-renders live.
@@ -270,14 +270,6 @@ fun PreviewScreen(
             }
         }
 
-        // One primary action. Export always writes to Downloads; opening, printing and sharing then
-        // act on the real saved file, from the result sheet.
-        val exportEnabled = configs.isNotEmpty() && uiState !is ExportUiState.Working
-        PrimaryButton(
-            onClick = ::onSaveClick,
-            enabled = exportEnabled,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Export") }
         if (configs.isNotEmpty()) {
             val count = if (configs.size == 1) "1 file" else "${configs.size} files"
             HelpText("$count → Downloads/CardFit")
@@ -308,3 +300,22 @@ private fun ExportProgress(uiState: ExportUiState) {
     }
 }
 
+/** One rendered output page inside a bordered "sheet" card. */
+@Composable
+private fun PreviewSheet(bytes: ByteArray, description: String, modifier: Modifier = Modifier) {
+    BayaanCard(
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(12.dp),
+        modifier = modifier,
+    ) {
+        AsyncImage(
+            model = bytes,
+            contentDescription = description,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .clip(RoundedCornerShape(8.dp)),
+        )
+    }
+}

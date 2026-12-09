@@ -95,13 +95,34 @@ class Exporter(
     /** Render a lightweight JPEG preview of one config for on-screen display. */
     suspend fun preview(session: ScanSession, config: RenderConfig): ByteArray =
         withContext(Dispatchers.Default) {
-            val previewConfig = config.copy(
-                format = OutputFormat.JPEG,
-                dpi = PREVIEW_DPI,
-                maxFileSizeKb = null,
-            )
+            val previewConfig = previewConfig(config)
             rendererFor(session, previewConfig).render(session, previewConfig).bytes
         }
+
+    /**
+     * Preview every output page as it will be laid out: one JPEG per document page (each page alone,
+     * at its real place on the paper), or the single page of a card. [onPage] gets each page as soon
+     * as it's ready, in order, so the first can be shown while the rest render.
+     */
+    suspend fun previewPages(session: ScanSession, config: RenderConfig, onPage: (ByteArray) -> Unit) =
+        withContext(Dispatchers.Default) {
+            val previewConfig = previewConfig(config)
+            if (session.documentPages.size <= 1) {
+                onPage(rendererFor(session, previewConfig).render(session, previewConfig).bytes)
+                return@withContext
+            }
+            for (page in session.documentPages) {
+                val single = session.copy(front = page.side, back = null, documentPages = listOf(page))
+                onPage(documentJpegRenderer.render(single, previewConfig).bytes)
+            }
+        }
+
+    private fun previewConfig(config: RenderConfig) = config.copy(
+        format = OutputFormat.JPEG,
+        dpi = PREVIEW_DPI,
+        maxFileSizeKb = null,
+        searchableText = false,
+    )
 
     /**
      * Pick the renderer for [session]/[config]. A standalone multi-page document (documentPages set)

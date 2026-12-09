@@ -35,6 +35,9 @@ enum class CardType(
 
     /** PVC cards with rounded corners — corner trimming defaults ON for these. */
     val roundedByDefault: Boolean get() = this == PAN || this == AADHAAR || this == VOTER_ID
+
+    /** Whether print crop marks apply: a full-page document fills the sheet, so it has nothing to cut out. */
+    val hasCropMarks: Boolean get() = this != FULL_PAGE_DOCUMENT
 }
 
 enum class PaperSize(val widthMm: Double, val heightMm: Double) {
@@ -77,6 +80,7 @@ data class RenderConfig(
  * are the cropped image's pixel dimensions, used for aspect-ratio classification (Phase 12); they
  * default to 0 (unknown) for callers that don't need classification.
  */
+@kotlinx.serialization.Serializable
 data class ScannedSide(val imageUri: String, val widthPx: Int = 0, val heightPx: Int = 0)
 
 /**
@@ -85,6 +89,7 @@ data class ScannedSide(val imageUri: String, val widthPx: Int = 0, val heightPx:
  * pages, which fit the sheet); [edit] holds non-destructive edit params re-applied at render time.
  * Pure Kotlin (no Android imports) so it stays JVM-testable.
  */
+@kotlinx.serialization.Serializable
 data class DocumentPage(
     val side: ScannedSide,
     val widthMm: Double? = null,
@@ -92,6 +97,7 @@ data class DocumentPage(
         `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams(),
 )
 
+@kotlinx.serialization.Serializable
 data class ScanSession(
     val cardType: CardType,
     val front: ScannedSide?,
