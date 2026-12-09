@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import `in`.firm.consultancy.bayaan.cardfit.data.scanner.MlKitDocumentScanner
+import `in`.firm.consultancy.bayaan.cardfit.data.scanner.Scanner
 import `in`.firm.consultancy.bayaan.cardfit.domain.DimensionUnit
 import `in`.firm.consultancy.bayaan.cardfit.domain.PhotoEditParams
 import `in`.firm.consultancy.bayaan.cardfit.domain.formatLength
@@ -64,8 +65,9 @@ import java.util.UUID
 
 /**
  * Document capture (FULL_PAGE_DOCUMENT / RECEIPT). Selecting the type launches the ML Kit scanner
- * directly (corner-adjust / rotate / retake / clean are built in); each captured page is auto-enhanced
- * and appended. The user can edit a page, reorder/remove it, and — when [allowMultiPage] — add more
+ * directly (corner-adjust / rotate / retake / clean are built in). When [allowMultiPage], one scanner
+ * session captures or imports up to [Scanner.MAX_PAGES_PER_SCAN] pages; each is auto-enhanced and
+ * appended in order. The user can edit a page, reorder/remove it, and — when [allowMultiPage] — add more
  * pages (full-page = more same-size pages; receipt = more, possibly different-width, pieces). Receipts
  * collect a real-world width per page via [onPickReceiptWidth] before they can proceed.
  *
@@ -103,16 +105,23 @@ fun DocumentPagesScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             scope.launch {
-                val side = scanner.persistPage(result.data, "page-${UUID.randomUUID().toString().take(8)}")
-                if (side == null) {
-                    errorMessage = "Couldn't read the scanned page. Please try again."
-                } else {
-                    val wasEmpty = viewModel.state.value.session?.documentPages.isNullOrEmpty()
-                    viewModel.addDocumentPage(DocumentPage(side, edit = PhotoEditParams(autoEnhance = true)))
+                // One scanner session may hold several pages (captured in a row or imported from
+                // the gallery); they're added in the order the scanner returns them.
+                val scanned = scanner.persistPages(result.data, "page-${UUID.randomUUID().toString().take(8)}")
+                errorMessage = when {
+                    scanned.pages.isEmpty() -> "Couldn't read the scanned page. Please try again."
+                    scanned.failed > 0 -> "Couldn't read ${scanned.failed} of the ${scanned.pages.size + scanned.failed} " +
+                        "pages. Add them again."
+                    else -> null
+                }
+                if (scanned.pages.isNotEmpty()) {
+                    val before = viewModel.state.value.session?.documentPages?.size ?: 0
+                    viewModel.addDocumentPages(scanned.pages.map { DocumentPage(it, edit = PhotoEditParams(autoEnhance = true)) })
                     // Mirror the first page into [front] so OCR name-suggestion + preview keep working.
-                    if (wasEmpty) viewModel.setFront(side)
-                    val newIndex = (viewModel.state.value.session?.documentPages?.size ?: 1) - 1
-                    if (isReceipt) onPickReceiptWidth(newIndex)
+                    if (before == 0) viewModel.setFront(scanned.pages.first())
+                    // Each receipt piece needs its width; ask for the first new one now, the rest
+                    // show "Set width" (Next waits until they all have one).
+                    if (isReceipt) onPickReceiptWidth(before)
                 }
             }
         }
@@ -126,7 +135,8 @@ fun DocumentPagesScreen(
             return
         }
         errorMessage = null
-        scanner.startScanIntent(act)
+        // Several pages per session only where the flow takes more than one page.
+        scanner.startScanIntent(act, pageLimit = if (allowMultiPage) Scanner.MAX_PAGES_PER_SCAN else 1)
             .addOnSuccessListener { intentSender ->
                 scanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
             }
@@ -177,16 +187,23 @@ fun DocumentPagesScreen(
         },
     ) {
         if (pages.isEmpty()) {
-            HelpText("Capture the $subject to continue.")
+            HelpText(
+                if (allowMultiPage) {
+                    "Capture every page in one go, or import several from your gallery with the scanner's " +
+                        "import button."
+                } else {
+                    "Capture the $subject to continue."
+                },
+            )
             PrimaryButton(onClick = { requestScan() }, modifier = Modifier.fillMaxWidth()) {
-                Text("Scan $subject")
+                Text(if (allowMultiPage && !isReceipt) "Scan pages" else "Scan $subject")
             }
         } else {
             HelpText(
                 if (isReceipt) {
                     "Each receipt is placed on the sheet at the width you choose."
                 } else {
-                    "Each page prints on its own sheet. Add more pages for a multi-page document."
+                    "Each page prints on its own sheet. Add pages to scan or import more."
                 },
             )
             pages.forEachIndexed { index, page ->

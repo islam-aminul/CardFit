@@ -15,7 +15,8 @@ laid out for printing at true physical size or compressed for portal upload.
 CardFit opens to three flows:
 
 ### 📄 Documents & cards
-- Scan one or both sides of any document or ID with the on-device ML Kit document scanner.
+- Scan one or both sides of any document or ID with the on-device ML Kit document scanner. For
+  multi-page documents and receipts, capture every page in one go or import several from the gallery.
 - Both sides are laid out **centered on a single page** — at true physical size for print, or
   compressed under a KB cap for upload.
 - **Automatic card-type detection** and orientation-aware sizing (PAN, Aadhaar, Voter ID/EPIC,

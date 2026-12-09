@@ -27,7 +27,7 @@ class AndroidPrefs(private val context: Context) : Prefs {
     private val historyAutoDeleteKey = booleanPreferencesKey("history_auto_delete")
     private val historyKeepKey = stringPreferencesKey("history_keep_period")
 
-    override val prefs: Flow<UserPrefs> = context.cardFitDataStore.data.map(::readPrefs)
+    override val prefs: Flow<UserPrefs> = context.cardFitPrefsData.map(::readPrefs)
 
     override suspend fun update(transform: (UserPrefs) -> UserPrefs) {
         context.cardFitDataStore.edit { stored ->

@@ -37,6 +37,20 @@ class AppViewModelDocumentTest {
         assertEquals(state, restored)
     }
 
+    /** A multi-page scan (captured in a row or imported together) keeps the scanner's order. */
+    @Test
+    fun addDocumentPages_appendsAllInOrderAndForcesPdf() {
+        val vm = vm()
+        vm.selectCardType(CardType.FULL_PAGE_DOCUMENT)
+        vm.addDocumentPage(page("uri://1"))
+        vm.addDocumentPages(listOf(page("uri://2"), page("uri://3"), page("uri://4")))
+        val pages = vm.state.value.session?.documentPages.orEmpty()
+        assertEquals(listOf("uri://1", "uri://2", "uri://3", "uri://4"), pages.map { it.side.imageUri })
+        assertEquals(setOf(OutputFormat.PDF), vm.state.value.selectedFormats)
+        vm.addDocumentPages(emptyList())
+        assertEquals(4, vm.state.value.session?.documentPages?.size)
+    }
+
     @Test
     fun addDocumentPage_appendsInOrder() {
         val vm = vm()

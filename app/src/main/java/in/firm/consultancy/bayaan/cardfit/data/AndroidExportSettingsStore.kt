@@ -22,7 +22,7 @@ class AndroidExportSettingsStore(private val context: Context) : ExportSettingsS
     private fun photoKey(size: PhotoSize) = stringPreferencesKey("photo_settings_${size.slug}")
 
     override fun cardSettings(type: CardType): Flow<CardExportSettings?> =
-        context.cardFitDataStore.data.map { stored ->
+        context.cardFitPrefsData.map { stored ->
             stored[cardKey(type)]?.let(ExportSettingsJson::decodeCard)
         }
 
@@ -33,7 +33,7 @@ class AndroidExportSettingsStore(private val context: Context) : ExportSettingsS
     }
 
     override fun photoSettings(size: PhotoSize): Flow<PhotoExportSettings?> =
-        context.cardFitDataStore.data.map { stored ->
+        context.cardFitPrefsData.map { stored ->
             stored[photoKey(size)]?.let(ExportSettingsJson::decodePhoto)
         }
 

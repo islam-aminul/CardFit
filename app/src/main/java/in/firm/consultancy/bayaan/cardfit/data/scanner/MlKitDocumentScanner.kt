@@ -22,70 +22,79 @@ import java.io.File
  *
  * SCANNER_MODE_FULL gives the full editing UI: after the (auto- or manual-) capture the user can
  * drag the detected corners/boundary to correct a bad auto-detect, crop, rotate, and clean the
- * image before confirming. We always consume the corrected/cropped result page
- * (`result.pages[0].imageUri`), never the raw camera frame. Page limit is 1 (front and back are
- * captured separately), and the result is JPEG.
+ * image before confirming. We always consume the corrected/cropped result
+ * page(s), never the raw camera frame. Cards capture one page per side (front and back separately);
+ * multi-page documents and receipts allow up to [Scanner.MAX_PAGES_PER_SCAN] pages per session,
+ * captured in a row or imported from the gallery inside the scanner. The result is JPEG.
  *
- * Cropped pages are copied out of ML Kit's temporary location into `filesDir/scans/<slot>-<ts>.jpg`.
+ * Cropped pages are copied out of ML Kit's temporary location into `filesDir/scans/<prefix>-<ts>.jpg`.
  * Unique per-capture filenames mean a fresh scan never collides with a previous image's cache (so
  * thumbnails/OCR re-resolve correctly), and the captured sides survive process death for re-export
  * without re-scanning (CLAUDE.md section 12). Older files for the same slot are pruned on retake.
  */
 class MlKitDocumentScanner(private val appContext: Context) : Scanner {
 
-    private val options: GmsDocumentScannerOptions = GmsDocumentScannerOptions.Builder()
-        .setGalleryImportAllowed(true) // import an existing photo instead of capturing; needs no storage permission
-        .setPageLimit(1) // one page per side; we capture front and back separately
+    private fun options(pageLimit: Int): GmsDocumentScannerOptions = GmsDocumentScannerOptions.Builder()
+        .setGalleryImportAllowed(true) // import existing photos instead of capturing; needs no storage permission
+        .setPageLimit(pageLimit.coerceIn(1, Scanner.MAX_PAGES_PER_SCAN))
         .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
         .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL) // full edit UI incl. manual crop
         .build()
 
-    private val client = GmsDocumentScanning.getClient(options)
-
-    override fun startScanIntent(activity: Activity): Task<IntentSender> =
-        client.getStartScanIntent(activity)
+    override fun startScanIntent(activity: Activity, pageLimit: Int): Task<IntentSender> =
+        GmsDocumentScanning.getClient(options(pageLimit)).getStartScanIntent(activity)
 
     override suspend fun persistFirstPage(resultIntent: Intent?, slot: ScanSlot): ScannedSide? =
         // Card slots reuse one prefix per side; prune the previous file so a retake replaces it.
-        persist(resultIntent, prefix = slot.name.lowercase(), prune = true)
+        persist(resultIntent, prefix = slot.name.lowercase(), prune = true, onlyFirst = true).pages.firstOrNull()
 
-    override suspend fun persistPage(resultIntent: Intent?, prefix: String): ScannedSide? =
+    override suspend fun persistPages(resultIntent: Intent?, prefix: String): PersistedPages =
         // Multi-page documents keep every page: unique prefix per page, no sibling pruning.
-        persist(resultIntent, prefix = prefix, prune = false)
+        persist(resultIntent, prefix = prefix, prune = false, onlyFirst = false)
 
-    private suspend fun persist(resultIntent: Intent?, prefix: String, prune: Boolean): ScannedSide? =
+    private suspend fun persist(resultIntent: Intent?, prefix: String, prune: Boolean, onlyFirst: Boolean): PersistedPages =
         withContext(Dispatchers.IO) {
             val result = GmsDocumentScanningResult.fromActivityResultIntent(resultIntent)
-                ?: return@withContext null
-            val pageUri = result.pages?.firstOrNull()?.imageUri ?: return@withContext null
+                ?: return@withContext PersistedPages(emptyList())
+            val uris = result.pages.orEmpty().map { it.imageUri }.let { if (onlyFirst) it.take(1) else it }
 
             val dir = File(appContext.filesDir, SCAN_DIR).apply { mkdirs() }
             val namePrefix = "$prefix-"
             if (prune) {
                 dir.listFiles()?.filter { it.name.startsWith(namePrefix) }?.forEach { it.delete() }
             }
-            val dest = File(dir, "$namePrefix${System.currentTimeMillis()}.jpg")
+            val stamp = System.currentTimeMillis()
+            val pages = uris.mapIndexedNotNull { i, uri ->
+                val name = if (uris.size == 1) "$namePrefix$stamp.jpg" else "$namePrefix$stamp-${i + 1}.jpg"
+                copyPage(uri, File(dir, name))
+            }
+            PersistedPages(pages, failed = uris.size - pages.size)
+        }
 
-            val copied = appContext.contentResolver.openInputStream(pageUri)?.use { input ->
+    /** Copy one scanned page to [dest]; null (and no file left behind) if it couldn't be read. */
+    private fun copyPage(pageUri: Uri, dest: File): ScannedSide? {
+        val copied = runCatching {
+            appContext.contentResolver.openInputStream(pageUri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
                 true
             } ?: false
+        }.getOrDefault(false)
 
-            // Treat an empty copy as a failure so the user retakes instead of hitting a broken export.
-            if (!copied || dest.length() <= 0L) {
-                dest.delete()
-                return@withContext null
-            }
-
-            // Read pixel dimensions (bounds only — no full decode) for aspect-ratio classification.
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(dest.absolutePath, bounds)
-            ScannedSide(
-                imageUri = Uri.fromFile(dest).toString(),
-                widthPx = bounds.outWidth.coerceAtLeast(0),
-                heightPx = bounds.outHeight.coerceAtLeast(0),
-            )
+        // Treat an empty copy as a failure so the user retakes instead of hitting a broken export.
+        if (!copied || dest.length() <= 0L) {
+            dest.delete()
+            return null
         }
+
+        // Read pixel dimensions (bounds only — no full decode) for aspect-ratio classification.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(dest.absolutePath, bounds)
+        return ScannedSide(
+            imageUri = Uri.fromFile(dest).toString(),
+            widthPx = bounds.outWidth.coerceAtLeast(0),
+            heightPx = bounds.outHeight.coerceAtLeast(0),
+        )
+    }
 
     private companion object {
         const val SCAN_DIR = "scans"

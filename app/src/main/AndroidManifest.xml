@@ -28,6 +28,8 @@
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
@@ -68,7 +70,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <!-- Daily History clean-up (items unused for 30 days). Only the system may bind to it. -->
+        <!-- Daily History clean-up (items unused for the keep period). Only the system may bind to it. -->
         <service
             android:name=".data.history.HistoryCleanupJob"
             android:exported="false"

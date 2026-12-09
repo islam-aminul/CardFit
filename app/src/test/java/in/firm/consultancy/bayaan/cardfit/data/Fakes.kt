@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.map
 class FakeScanner : Scanner {
     val persisted = mutableListOf<ScanSlot>()
 
-    override fun startScanIntent(activity: Activity): Task<IntentSender> =
+    override fun startScanIntent(activity: Activity, pageLimit: Int): Task<IntentSender> =
         throw UnsupportedOperationException("Launching is not exercised in JVM tests")
 
     override suspend fun persistFirstPage(
@@ -42,15 +42,22 @@ class FakeScanner : Scanner {
 
     val persistedPrefixes = mutableListOf<String>()
 
-    override suspend fun persistPage(
+    /** How many pages each fake scan returns. */
+    var pagesPerScan = 1
+
+    override suspend fun persistPages(
         resultIntent: Intent?,
         prefix: String,
-    ): `in`.firm.consultancy.bayaan.cardfit.domain.model.ScannedSide {
+    ): `in`.firm.consultancy.bayaan.cardfit.data.scanner.PersistedPages {
         persistedPrefixes += prefix
-        return `in`.firm.consultancy.bayaan.cardfit.domain.model.ScannedSide(
-            imageUri = "content://fake/$prefix",
-            widthPx = 856,
-            heightPx = 540,
+        return `in`.firm.consultancy.bayaan.cardfit.data.scanner.PersistedPages(
+            (1..pagesPerScan).map { i ->
+                `in`.firm.consultancy.bayaan.cardfit.domain.model.ScannedSide(
+                    imageUri = if (pagesPerScan == 1) "content://fake/$prefix" else "content://fake/$prefix-$i",
+                    widthPx = 856,
+                    heightPx = 540,
+                )
+            },
         )
     }
 }

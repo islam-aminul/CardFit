@@ -61,12 +61,13 @@ CardFit is an independent utility. It is not affiliated with, endorsed by, or co
 ## 3a. What's new in 1.1 (release notes, max 500 characters) — paste as-is
 
 ```
-• History: reopen recent documents and photos, change them and export again without scanning again. Choose how long they're kept, or turn it off.
-• Multi-page documents now preview exactly as they'll be exported.
-• Upload size limits are met reliably, and scans keep their full sharpness.
-• Searchable text and crop marks now work for documents and receipts.
-• Your work is kept if Android closes the app in the background.
-• Fixes for application sets and document page sizes.
+• Scan all pages of a document in one go, or import several photos at once.
+• History: reopen recent documents and photos to change and export again. Choose how long they're kept, or turn it off.
+• Previews show multi-page documents exactly as exported.
+• Upload size limits are met reliably; scans keep full sharpness.
+• Searchable text and crop marks work for documents and receipts.
+• Your work is kept if Android closes the app.
+• Fixes for application sets.
 ```
 
 ## 4. Categorisation

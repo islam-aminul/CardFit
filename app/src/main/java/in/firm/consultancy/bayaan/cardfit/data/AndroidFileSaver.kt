@@ -68,8 +68,13 @@ class AndroidFileSaver(private val context: Context) : FileSaver {
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
+        // MediaStore renames a clash ("name (1).pdf"). [exists] can't see files this app saved before
+        // its storage was cleared or it was reinstalled (they no longer count as its own), so report
+        // the name the file really got.
+        val savedName = resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: fileName
         // Keep the MediaStore URI: it is what lets the UI open or print the file afterwards.
-        return SavedFile("${Environment.DIRECTORY_DOWNLOADS}/$APP_SUBDIR/$fileName", uri.toString())
+        return SavedFile("${Environment.DIRECTORY_DOWNLOADS}/$APP_SUBDIR/$savedName", uri.toString())
     }
 
     @Suppress("DEPRECATION")

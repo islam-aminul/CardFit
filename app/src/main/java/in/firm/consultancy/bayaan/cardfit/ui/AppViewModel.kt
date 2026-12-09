@@ -184,6 +184,16 @@ class AppViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         }
     }
 
+    /** Append several pages captured or imported in one scanner session, in order (one update). */
+    fun addDocumentPages(pages: List<DocumentPage>) {
+        if (pages.isEmpty()) return
+        _state.update { current ->
+            val session = current.session ?: return@update current
+            val withPages = current.copy(session = session.copy(documentPages = session.documentPages + pages))
+            withPages.copy(selectedFormats = enforceMultiPageFormats(withPages, withPages.selectedFormats))
+        }
+    }
+
     /** Replace the page at [index] (e.g. after editing it); no-op if out of range. */
     fun replaceDocumentPage(index: Int, page: DocumentPage) = updateSession { s ->
         if (index !in s.documentPages.indices) s
